@@ -1,177 +1,100 @@
 #include "led.h"
 
-#include "driver/rmt_tx.h"
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "hardware.h"
+#include "led_strip.h"
 
 static const char *TAG = "led";
 
-static rmt_channel_handle_t s_led_channel;
-static rmt_encoder_handle_t s_led_encoder;
-static SemaphoreHandle_t s_led_mutex;
-static bool s_led_ready;
-static led_color_t s_led_color = LED_COLOR_OFF;
-static uint8_t s_led_brightness;
-static uint8_t s_led_grb[3];
-
-static void led_color_to_rgb(led_color_t color, uint8_t *red, uint8_t *green, uint8_t *blue)
-{
-    uint8_t r = 0;
-    uint8_t g = 0;
-    uint8_t b = 0;
-
-    switch (color) {
-    case LED_COLOR_RED:
-        r = 255;
-        break;
-    case LED_COLOR_GREEN:
-        g = 255;
-        break;
-    case LED_COLOR_BLUE:
-        b = 255;
-        break;
-    case LED_COLOR_YELLOW:
-        r = 255;
-        g = 255;
-        break;
-    case LED_COLOR_CYAN:
-        g = 255;
-        b = 255;
-        break;
-    case LED_COLOR_MAGENTA:
-        r = 255;
-        b = 255;
-        break;
-    case LED_COLOR_WHITE:
-        r = 255;
-        g = 255;
-        b = 255;
-        break;
-    case LED_COLOR_OFF:
-    default:
-        break;
-    }
-
-    *red = r;
-    *green = g;
-    *blue = b;
-}
+static led_strip_handle_t strip;
+static SemaphoreHandle_t mutex;
+static uint8_t rgb[3];
+static uint8_t brightness = 255;
 
 static void led_apply_locked(void)
 {
-    if (!s_led_ready) {
+    if (strip == NULL) {
         return;
     }
 
-    uint8_t red;
-    uint8_t green;
-    uint8_t blue;
-    led_color_to_rgb(s_led_color, &red, &green, &blue);
+    uint32_t red = (uint32_t)rgb[0] * brightness / 255U;
+    uint32_t green = (uint32_t)rgb[1] * brightness / 255U;
+    uint32_t blue = (uint32_t)rgb[2] * brightness / 255U;
 
-    s_led_grb[0] = (uint8_t)((uint32_t)green * s_led_brightness / 255U);
-    s_led_grb[1] = (uint8_t)((uint32_t)red * s_led_brightness / 255U);
-    s_led_grb[2] = (uint8_t)((uint32_t)blue * s_led_brightness / 255U);
-
-    rmt_transmit_config_t config = { .loop_count = 0 };
-    esp_err_t err = rmt_transmit(s_led_channel, s_led_encoder, s_led_grb, sizeof(s_led_grb), &config);
+    esp_err_t err = led_strip_set_pixel(strip, 0, red, green, blue);
     if (err != ESP_OK) {
-        ESP_LOGW(TAG, "RMT transmit failed: %s", esp_err_to_name(err));
+        ESP_LOGW(TAG, "LED pixel update failed: %s", esp_err_to_name(err));
         return;
     }
 
-    err = rmt_tx_wait_all_done(s_led_channel, 100);
+    err = led_strip_refresh(strip);
     if (err != ESP_OK) {
-        ESP_LOGW(TAG, "RMT wait failed: %s", esp_err_to_name(err));
-        rmt_disable(s_led_channel);
-        rmt_enable(s_led_channel);
+        ESP_LOGW(TAG, "LED refresh failed: %s", esp_err_to_name(err));
     }
 }
 
 esp_err_t led_init(void)
 {
-    if (s_led_ready) {
+    if (strip != NULL) {
         return ESP_OK;
     }
 
-    s_led_mutex = xSemaphoreCreateMutex();
-    if (s_led_mutex == NULL) {
+    mutex = xSemaphoreCreateMutex();
+    if (mutex == NULL) {
         return ESP_ERR_NO_MEM;
     }
 
-    rmt_channel_handle_t channel = NULL;
-    rmt_encoder_handle_t encoder = NULL;
-
-    rmt_tx_channel_config_t channel_config = {
-        .gpio_num = RGB_LED_GPIO,
+    led_strip_config_t strip_config = {
+        .strip_gpio_num = RGB_LED_GPIO,
+        .max_leds = 1,
+        .led_model = LED_MODEL_WS2812,
+        .color_component_format = LED_STRIP_COLOR_COMPONENT_FMT_GRB,
+    };
+    led_strip_rmt_config_t rmt_config = {
         .clk_src = RMT_CLK_SRC_DEFAULT,
         .resolution_hz = RGB_LED_RESOLUTION_HZ,
-        .mem_block_symbols = 48,
-        .trans_queue_depth = 1,
     };
 
-    esp_err_t err = rmt_new_tx_channel(&channel_config, &channel);
+    esp_err_t err = led_strip_new_rmt_device(&strip_config, &rmt_config, &strip);
     if (err != ESP_OK) {
-        vSemaphoreDelete(s_led_mutex);
-        s_led_mutex = NULL;
+        vSemaphoreDelete(mutex);
+        mutex = NULL;
         return err;
     }
 
-    rmt_bytes_encoder_config_t encoder_config = {
-        .bit0 = { .level0 = 1, .duration0 = 4, .level1 = 0, .duration1 = 9 },
-        .bit1 = { .level0 = 1, .duration0 = 8, .level1 = 0, .duration1 = 5 },
-        .flags.msb_first = 1,
-    };
-
-    err = rmt_new_bytes_encoder(&encoder_config, &encoder);
-    if (err != ESP_OK) {
-        rmt_del_channel(channel);
-        vSemaphoreDelete(s_led_mutex);
-        s_led_mutex = NULL;
-        return err;
-    }
-
-    err = rmt_enable(channel);
-    if (err != ESP_OK) {
-        rmt_del_encoder(encoder);
-        rmt_del_channel(channel);
-        vSemaphoreDelete(s_led_mutex);
-        s_led_mutex = NULL;
-        return err;
-    }
-
-    s_led_channel = channel;
-    s_led_encoder = encoder;
-    s_led_ready = true;
-
-    xSemaphoreTake(s_led_mutex, portMAX_DELAY);
     led_apply_locked();
-    xSemaphoreGive(s_led_mutex);
+
     return ESP_OK;
 }
 
-void led_set_color(led_color_t color, uint8_t brightness)
+void led_set_color(uint8_t red, uint8_t green, uint8_t blue)
 {
-    if (!s_led_ready) {
+    if (strip == NULL) {
         return;
     }
 
-    xSemaphoreTake(s_led_mutex, portMAX_DELAY);
-    s_led_color = color;
-    s_led_brightness = brightness;
+    xSemaphoreTake(mutex, portMAX_DELAY);
+
+    rgb[0] = red;
+    rgb[1] = green;
+    rgb[2] = blue;
     led_apply_locked();
-    xSemaphoreGive(s_led_mutex);
+
+    xSemaphoreGive(mutex);
 }
 
-void led_set_brightness(uint8_t brightness)
+void led_set_brightness(uint8_t level)
 {
-    if (!s_led_ready) {
+    if (strip == NULL) {
         return;
     }
 
-    xSemaphoreTake(s_led_mutex, portMAX_DELAY);
-    s_led_brightness = brightness;
+    xSemaphoreTake(mutex, portMAX_DELAY);
+
+    brightness = level;
     led_apply_locked();
-    xSemaphoreGive(s_led_mutex);
+
+    xSemaphoreGive(mutex);
 }
