@@ -146,6 +146,41 @@ static esp_err_t xprinter_tspl_handler(httpd_req_t *req)
         (ssize_t)response_length);
 }
 
+// ---------------------------------------- Other handlers -----------------------------------------
+
+static esp_err_t not_found_handler(httpd_req_t *req, httpd_err_code_t error)
+{
+    (void)error;
+
+    const char *body =
+        "<!DOCTYPE html>"
+        "<html>"
+        "<head>"
+        "<meta charset=\"utf-8\">"
+        "<meta name=\"color-scheme\" content=\"light dark\">"
+        "<title>404 Not Found</title>"
+        "<style>"
+        "body{font-family:sans-serif;margin:2rem;background:#fff;color:#000}"
+        "a{color:inherit}"
+        "@media (prefers-color-scheme:dark){"
+        "body{background:#000;color:#fff}"
+        "}"
+        "</style>"
+        "</head>"
+        "<body>"
+        "<h1>🖨️</h1>"
+        "<p>Oops, there is nothing here.</p>"
+        "<p><a href=\"https://github.com/b4ck5p4c3/label-station\">GitHub</a></p>"
+        "<p><a href=\"/\">Swagger</a></p>"
+        "</body>"
+        "</html>";
+
+    httpd_resp_set_status(req, "404 Not Found");
+    httpd_resp_set_type(req, "text/html");
+    httpd_resp_send(req, body, HTTPD_RESP_USE_STRLEN);
+    return ESP_FAIL;
+}
+
 // ----------------------------------------- Server setup ------------------------------------------
 
 esp_err_t http_server_start(void)
@@ -183,6 +218,14 @@ esp_err_t http_server_start(void)
             server = NULL;
             return err;
         }
+    }
+
+    err = httpd_register_err_handler(server, HTTPD_404_NOT_FOUND, not_found_handler);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "register 404 handler failed: %s", esp_err_to_name(err));
+        httpd_stop(server);
+        server = NULL;
+        return err;
     }
 
     ESP_LOGI(TAG, "HTTP server ready on port %d", HTTP_SERVER_PORT);
