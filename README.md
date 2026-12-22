@@ -1,6 +1,11 @@
 # LabelStation
 
-ESP32-S3 firmware that connects to a Wi-Fi network and exposes an Xprinter XP-365B USB label printer over HTTP.
+ESP32-S3 firmware that connects to a Wi-Fi network and exposes USB label printers over HTTP.
+
+Supported printers:
+
+- Xprinter XP-365B (`1fc9:2016`)
+- Brother PT-2430PC (`04f9:202d`, USB mode switch `E`)
 
 ## Build and flash
 
@@ -41,3 +46,61 @@ curl -i -X POST --data-binary @test.tspl \
 ```
 
 Only `application/tspl` is accepted; this is required and documented intentionally. Requests with other content types receive `415 Unsupported Media Type`.
+
+## Brother PT-2430PC
+
+The printer must be in `E` USB mode, not `EL` (Editor Lite). It is driven directly over USB interface 0, bulk OUT `0x02`, bulk IN `0x81`.
+
+All endpoints return `503 Service Unavailable` when the PT-2430PC is not connected.
+
+### Status
+
+```text
+GET /ptouch/status
+```
+
+Returns JSON with tape width in millimetres (`media_width_mm`), printable width in pixels (`printable_width_px`), media type, error bits, mode, density, colours and the raw 32-byte status frame as hex. When disconnected it returns `503` with `{"connected":false,"model":"PT-2430PC"}`.
+
+### Print bitmap
+
+```text
+POST /ptouch/print?width=200&height=70
+Content-Type: application/octet-stream
+```
+
+The body is a raw 1-bit bitmap: `height` rows of `ceil(width/8)` bytes, MSB-first, `1` = print/ink, `0` = background. `width` is along the tape and `height` is across the tape. Height must fit the printable area of the loaded tape: 3.5 mm → 24 px, 6 mm → 32 px, 9 mm → 50 px, 12 mm → 70 px, 18 mm → 112 px, 24 mm → 128 px. Both `width` and `height` query parameters are required and the body length must equal `height * ceil(width/8)`.
+
+Optional query parameters:
+
+- `cut=0|1` (default `1`) — final `0x1A` cut/eject, or `0x0C` print and advance without cutting; when auto-cut is effectively disabled the driver uses at least a 20-dot margin to avoid the PT-2430PC lock-up quirk
+- `auto_cut=0|1` (default follows `cut`), `mirror=0|1` — `ESC i M` mode bits
+- `draft=0|1`, `half_cut=0|1`, `no_chain=0|1` (default `1`), `special_tape=0|1`, `high_res=0|1`, `no_clearing=0|1` — `ESC i K` advanced mode bits
+- `density=1..5` — `ESC i D` print density
+- `margin=<dots>` — `ESC i d` margin in dots
+
+Groups not specified in the print query keep the values set through `/ptouch/settings`; if no stored value exists, the defaults above are used. A specified mode or advanced group is sent as a complete byte with omitted flags in that group set to 0.
+
+Example:
+
+```bash
+python3 -c "open('label.bin','wb').write(bytes([0xff]*25)*70)"
+curl -i -X POST --data-binary @label.bin \
+  -H "Content-Type: application/octet-stream" \
+  'http://<esp-ip>:8080/ptouch/print?width=200&height=70&cut=1&density=3'
+```
+
+### Settings
+
+```text
+POST /ptouch/settings?density=3&auto_cut=1&mirror=0&half_cut=0&no_chain=1&margin=0
+```
+
+Sets mode, advanced mode, density and margin. Omitted groups are not sent and previously stored values are kept. Stored settings are cached in the driver and reapplied after initialization on every `/ptouch/print` unless overridden by print query parameters. When any flag from the mode (`auto_cut`, `mirror`) or advanced mode group is given, the whole command byte is composed from those flags with unspecified flags in that group set to 0.
+
+### Direct actions
+
+- `POST /ptouch/init` — `ESC @` initialize
+- `POST /ptouch/feed` — `0x0C` print and advance without cut
+- `POST /ptouch/cut` — `0x1A` print and cut/eject
+- `POST /ptouch/lf` — `Z` zero/blank raster line
+- `POST /ptouch/raw` — send arbitrary P-touch commands (`Content-Type: application/octet-stream` or `application/x-ptouch`), returns any bulk IN reply in the response body; this also covers commands without a dedicated endpoint such as compression mode (`M 00/02`), print information (`ESC i z`) and status notification mode

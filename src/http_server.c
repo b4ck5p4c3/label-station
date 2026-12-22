@@ -2,11 +2,13 @@
 
 #include <stdbool.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <string.h>
 #include <strings.h>
 
 #include "esp_http_server.h"
 #include "esp_log.h"
+#include "ptouch_2430pc.h"
 #include "xprinter_365b.h"
 
 #define HTTP_SERVER_PORT 8080
@@ -17,8 +19,9 @@ static const char *TAG = "http_server";
 
 static httpd_handle_t server;
 static uint8_t xprinter_buffer[64 * 1024];
+static uint8_t ptouch_buffer[64 * 1024];
 
-// -------------------------------------------- Helpers --------------------------------------------
+// ----------------------------------------- HTTP Utilities ----------------------------------------
 
 static bool content_type_matches(const char *value, const char *expected)
 {
@@ -45,6 +48,20 @@ static esp_err_t send_status(httpd_req_t *req, const char *status)
     return httpd_resp_send(req, NULL, 0);
 }
 
+static esp_err_t send_driver_error(httpd_req_t *req, esp_err_t err)
+{
+    if (err == ESP_ERR_INVALID_STATE) {
+        return send_status(req, "503 Service Unavailable");
+    }
+    if (err == ESP_ERR_TIMEOUT) {
+        return send_status(req, "504 Gateway Timeout");
+    }
+    if (err == ESP_ERR_INVALID_ARG || err == ESP_ERR_INVALID_SIZE) {
+        return send_status(req, "400 Bad Request");
+    }
+    return send_status(req, "502 Bad Gateway");
+}
+
 static esp_err_t recv_request_body(httpd_req_t *req, uint8_t *buffer, size_t length)
 {
     size_t received = 0;
@@ -69,6 +86,123 @@ static esp_err_t recv_request_body(httpd_req_t *req, uint8_t *buffer, size_t len
         timeouts = 0;
     }
 
+    return ESP_OK;
+}
+
+typedef enum {
+    QUERY_ABSENT,
+    QUERY_VALID,
+    QUERY_INVALID,
+} query_result_t;
+
+static esp_err_t get_query_string(httpd_req_t *req, char *query, size_t capacity)
+{
+    esp_err_t err = httpd_req_get_url_query_str(req, query, capacity);
+    if (err == ESP_ERR_NOT_FOUND) {
+        query[0] = '\0';
+        return ESP_OK;
+    }
+    if (err == ESP_ERR_HTTPD_RESULT_TRUNC) {
+        return ESP_ERR_INVALID_SIZE;
+    }
+    return err;
+}
+
+static query_result_t query_get(const char *query, const char *key, char *value, size_t capacity)
+{
+    esp_err_t err = httpd_query_key_value(query, key, value, capacity);
+    if (err == ESP_ERR_NOT_FOUND) {
+        return QUERY_ABSENT;
+    }
+    if (err != ESP_OK) {
+        return QUERY_INVALID;
+    }
+    return QUERY_VALID;
+}
+
+static query_result_t query_bool(const char *query, const char *key, bool *out)
+{
+    char value[8];
+    query_result_t result = query_get(query, key, value, sizeof(value));
+    if (result != QUERY_VALID) {
+        return result;
+    }
+    if (strcasecmp(value, "1") == 0 || strcasecmp(value, "true") == 0) {
+        *out = true;
+        return QUERY_VALID;
+    }
+    if (strcasecmp(value, "0") == 0 || strcasecmp(value, "false") == 0) {
+        *out = false;
+        return QUERY_VALID;
+    }
+    return QUERY_INVALID;
+}
+
+static query_result_t query_uint(const char *query, const char *key, uint32_t max, uint32_t *out)
+{
+    char value[12];
+    query_result_t result = query_get(query, key, value, sizeof(value));
+    if (result != QUERY_VALID) {
+        return result;
+    }
+    if (value[0] == '\0') {
+        return QUERY_INVALID;
+    }
+
+    uint32_t parsed = 0;
+    for (const char *p = value; *p != '\0'; p++) {
+        if (*p < '0' || *p > '9') {
+            return QUERY_INVALID;
+        }
+        uint32_t digit = (uint32_t)(*p - '0');
+        if (parsed > max / 10 || (parsed == max / 10 && digit > max % 10)) {
+            return QUERY_INVALID;
+        }
+        parsed = parsed * 10 + digit;
+    }
+
+    *out = parsed;
+    return QUERY_VALID;
+}
+
+static esp_err_t apply_bool_param(
+    const char *query,
+    const char *key,
+    bool *target,
+    bool *changed)
+{
+    bool value = false;
+    query_result_t result = query_bool(query, key, &value);
+    if (result == QUERY_INVALID) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    if (result == QUERY_VALID) {
+        *target = value;
+        if (changed != NULL) {
+            *changed = true;
+        }
+    }
+    return ESP_OK;
+}
+
+static esp_err_t apply_uint_param(
+    const char *query,
+    const char *key,
+    uint32_t max,
+    uint32_t *target,
+    bool *changed)
+{
+    uint32_t value = 0;
+    query_result_t result = query_uint(query, key, max, &value);
+    if (result == QUERY_INVALID) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    if (result == QUERY_VALID) {
+        *target = value;
+        if (changed != NULL) {
+            *changed = true;
+        }
+    }
     return ESP_OK;
 }
 
@@ -119,16 +253,7 @@ static esp_err_t xprinter_tspl_handler(httpd_req_t *req)
 
     if (send_err != ESP_OK) {
         ESP_LOGW(TAG, "xp_send failed: %s", esp_err_to_name(send_err));
-
-        if (send_err == ESP_ERR_INVALID_STATE) {
-            return send_status(req, "503 Service Unavailable");
-        }
-        else if (send_err == ESP_ERR_TIMEOUT) {
-            return send_status(req, "504 Gateway Timeout");
-        }
-        else {
-            return send_status(req, "502 Bad Gateway");
-        }
+        return send_driver_error(req, send_err);
     }
 
     ESP_LOGI(
@@ -144,6 +269,440 @@ static esp_err_t xprinter_tspl_handler(httpd_req_t *req)
         req,
         response_length > 0 ? (const char *)xprinter_buffer : NULL,
         (ssize_t)response_length);
+}
+
+// ---------------------------------------- Ptouch handlers ----------------------------------------
+
+static esp_err_t parse_print_query(const char *query, pt_print_options_t *options)
+{
+    memset(options, 0, sizeof(*options));
+    options->cut = true;
+    options->auto_cut = true;
+    options->no_chain = true;
+
+    bool changed = false;
+    esp_err_t err = apply_bool_param(query, "cut", &options->cut, &changed);
+    if (err != ESP_OK) {
+        return err;
+    }
+    options->has_mode = changed;
+    options->auto_cut = options->cut;
+
+    changed = false;
+    err = apply_bool_param(query, "auto_cut", &options->auto_cut, &changed);
+    if (err != ESP_OK) {
+        return err;
+    }
+    if (changed) {
+        options->has_mode = true;
+    }
+
+    changed = false;
+    err = apply_bool_param(query, "mirror", &options->mirror, &changed);
+    if (err != ESP_OK) {
+        return err;
+    }
+    if (changed) {
+        options->has_mode = true;
+    }
+
+    const char *advanced_names[] = {
+        "draft", "half_cut", "no_chain", "special_tape", "high_res", "no_clearing",
+    };
+    bool *advanced_values[] = {
+        &options->draft,
+        &options->half_cut,
+        &options->no_chain,
+        &options->special_tape,
+        &options->high_res,
+        &options->no_clearing,
+    };
+    for (size_t i = 0; i < sizeof(advanced_names) / sizeof(advanced_names[0]); i++) {
+        changed = false;
+        err = apply_bool_param(query, advanced_names[i], advanced_values[i], &changed);
+        if (err != ESP_OK) {
+            return err;
+        }
+        if (changed) {
+            options->has_advanced = true;
+        }
+    }
+
+    uint32_t value = 0;
+    changed = false;
+    err = apply_uint_param(query, "density", 5, &value, &changed);
+    if (err != ESP_OK) {
+        return err;
+    }
+    if (changed) {
+        if (value < 1) {
+            return ESP_ERR_INVALID_ARG;
+        }
+        options->has_density = true;
+        options->density = (uint8_t)value;
+    }
+
+    value = 0;
+    changed = false;
+    err = apply_uint_param(query, "margin", 65535, &value, &changed);
+    if (err != ESP_OK) {
+        return err;
+    }
+    if (changed) {
+        options->has_margin = true;
+        options->margin = (uint16_t)value;
+    }
+
+    return ESP_OK;
+}
+
+static esp_err_t parse_settings_query(const char *query, pt_settings_t *settings)
+{
+    memset(settings, 0, sizeof(*settings));
+
+    bool changed = false;
+    bool any = false;
+    esp_err_t err = ESP_OK;
+
+    bool auto_cut = false;
+    bool mirror = false;
+    err = apply_bool_param(query, "auto_cut", &auto_cut, &changed);
+    if (err != ESP_OK) {
+        return err;
+    }
+    if (changed) {
+        any = true;
+        settings->has_mode = true;
+    }
+    changed = false;
+    err = apply_bool_param(query, "mirror", &mirror, &changed);
+    if (err != ESP_OK) {
+        return err;
+    }
+    if (changed) {
+        any = true;
+        settings->has_mode = true;
+    }
+    settings->mode = (auto_cut ? 0x40 : 0) | (mirror ? 0x80 : 0);
+
+    bool draft = false;
+    bool half_cut = false;
+    bool no_chain = false;
+    bool special_tape = false;
+    bool high_res = false;
+    bool no_clearing = false;
+    const char *advanced_names[] = {
+        "draft", "half_cut", "no_chain", "special_tape", "high_res", "no_clearing",
+    };
+    bool *advanced_values[] = {
+        &draft, &half_cut, &no_chain, &special_tape, &high_res, &no_clearing,
+    };
+    for (size_t i = 0; i < sizeof(advanced_names) / sizeof(advanced_names[0]); i++) {
+        changed = false;
+        err = apply_bool_param(query, advanced_names[i], advanced_values[i], &changed);
+        if (err != ESP_OK) {
+            return err;
+        }
+        if (changed) {
+            any = true;
+            settings->has_advanced = true;
+        }
+    }
+    settings->advanced =
+        (draft ? 0x01 : 0) |
+        (half_cut ? 0x04 : 0) |
+        (no_chain ? 0x08 : 0) |
+        (special_tape ? 0x10 : 0) |
+        (high_res ? 0x40 : 0) |
+        (no_clearing ? 0x80 : 0);
+
+    uint32_t value = 0;
+    changed = false;
+    err = apply_uint_param(query, "density", 5, &value, &changed);
+    if (err != ESP_OK) {
+        return err;
+    }
+    if (changed) {
+        if (value < 1) {
+            return ESP_ERR_INVALID_ARG;
+        }
+        any = true;
+        settings->has_density = true;
+        settings->density = (uint8_t)value;
+    }
+
+    value = 0;
+    changed = false;
+    err = apply_uint_param(query, "margin", 65535, &value, &changed);
+    if (err != ESP_OK) {
+        return err;
+    }
+    if (changed) {
+        any = true;
+        settings->has_margin = true;
+        settings->margin = (uint16_t)value;
+    }
+
+    return any ? ESP_OK : ESP_ERR_INVALID_ARG;
+}
+
+static esp_err_t ptouch_status_handler(httpd_req_t *req)
+{
+    pt_status_t status;
+    esp_err_t err = pt_get_status(&status);
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "pt_get_status failed: %s", esp_err_to_name(err));
+        if (err == ESP_ERR_INVALID_STATE) {
+            int written = snprintf(
+                (char *)ptouch_buffer,
+                sizeof(ptouch_buffer),
+                "{\"connected\":false,\"model\":\"PT-2430PC\"}");
+            if (written < 0 || (size_t)written >= sizeof(ptouch_buffer)) {
+                return send_status(req, "500 Internal Server Error");
+            }
+            httpd_resp_set_status(req, "503 Service Unavailable");
+            httpd_resp_set_type(req, "application/json");
+            return httpd_resp_sendstr(req, (const char *)ptouch_buffer);
+        }
+        return send_driver_error(req, err);
+    }
+
+    char raw_hex[sizeof(status.raw) * 2 + 1];
+    for (size_t i = 0; i < sizeof(status.raw); i++) {
+        snprintf(raw_hex + i * 2, 3, "%02x", status.raw[i]);
+    }
+
+    int written = snprintf(
+        (char *)ptouch_buffer,
+        sizeof(ptouch_buffer),
+        "{\"connected\":true,\"model\":\"PT-2430PC\",\"head_width_px\":%u,\"dpi\":%u,"
+        "\"media_width_mm\":%u,\"printable_width_px\":%u,\"media_type\":%u,\"error\":%u,"
+        "\"mode\":%u,\"density\":%u,\"media_length\":%u,\"status_type\":%u,"
+        "\"phase_type\":%u,\"phase_number\":%u,\"notification_number\":%u,"
+        "\"tape_color\":%u,\"text_color\":%u,\"hw_setting\":%u,\"raw\":\"%s\"}",
+        (unsigned)PTOUCH_HEAD_WIDTH_PX,
+        (unsigned)PTOUCH_DPI,
+        (unsigned)status.media_width_mm,
+        (unsigned)pt_printable_width_px(status.media_width_mm),
+        (unsigned)status.media_type,
+        (unsigned)status.error,
+        (unsigned)status.mode,
+        (unsigned)status.density,
+        (unsigned)status.media_length,
+        (unsigned)status.status_type,
+        (unsigned)status.phase_type,
+        (unsigned)status.phase_number,
+        (unsigned)status.notification_number,
+        (unsigned)status.tape_color,
+        (unsigned)status.text_color,
+        (unsigned)status.hw_setting,
+        raw_hex);
+    if (written < 0 || (size_t)written >= sizeof(ptouch_buffer)) {
+        return send_status(req, "500 Internal Server Error");
+    }
+
+    httpd_resp_set_status(req, HTTPD_200);
+    httpd_resp_set_type(req, "application/json");
+    return httpd_resp_sendstr(req, (const char *)ptouch_buffer);
+}
+
+static esp_err_t ptouch_print_handler(httpd_req_t *req)
+{
+    char content_type[64];
+    if (httpd_req_get_hdr_value_str(req, "content-type", content_type, sizeof(content_type)) != ESP_OK) {
+        content_type[0] = '\0';
+    }
+
+    ESP_LOGI(
+        TAG,
+        "POST %s len=%u content-type='%s'",
+        req->uri,
+        (unsigned)req->content_len,
+        content_type);
+
+    if (!content_type_matches(content_type, "application/octet-stream")) {
+        ESP_LOGW(TAG, "unsupported content-type, expected application/octet-stream");
+        return send_status(req, "415 Unsupported Media Type");
+    }
+
+    if (req->content_len == 0) {
+        return send_status(req, "400 Bad Request");
+    }
+    if (req->content_len > sizeof(ptouch_buffer)) {
+        return send_status(req, "413 Payload Too Large");
+    }
+
+    char query[256];
+    esp_err_t err = get_query_string(req, query, sizeof(query));
+    if (err != ESP_OK) {
+        return send_status(req, err == ESP_ERR_INVALID_SIZE ? "414 URI Too Long" : "400 Bad Request");
+    }
+
+    uint32_t width_value = 0;
+    uint32_t height_value = 0;
+    if (query_uint(query, "width", 65535, &width_value) != QUERY_VALID ||
+        query_uint(query, "height", PTOUCH_HEAD_WIDTH_PX, &height_value) != QUERY_VALID ||
+        width_value == 0 || height_value == 0) {
+        return send_status(req, "400 Bad Request");
+    }
+
+    pt_print_options_t options;
+    if (parse_print_query(query, &options) != ESP_OK) {
+        return send_status(req, "400 Bad Request");
+    }
+
+    size_t width_px = (size_t)width_value;
+    size_t height_px = (size_t)height_value;
+    size_t stride = (width_px + 7) / 8;
+    size_t expected_length = stride * height_px;
+    if (expected_length > sizeof(ptouch_buffer)) {
+        return send_status(req, "413 Payload Too Large");
+    }
+    if (req->content_len != expected_length) {
+        return send_status(req, "400 Bad Request");
+    }
+
+    esp_err_t recv_err = recv_request_body(req, ptouch_buffer, req->content_len);
+    if (recv_err != ESP_OK) {
+        return send_status(
+            req,
+            recv_err == ESP_ERR_TIMEOUT ? "408 Request Timeout" : "400 Bad Request");
+    }
+
+    const uint8_t *pixels = ptouch_buffer;
+    err = pt_print_bitmap(pixels, width_px, height_px, stride, &options);
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "pt_print_bitmap failed: %s", esp_err_to_name(err));
+        return send_driver_error(req, err);
+    }
+
+    int written = snprintf(
+        (char *)ptouch_buffer,
+        sizeof(ptouch_buffer),
+        "{\"printed\":true,\"width_px\":%u,\"height_px\":%u,\"cut\":%s}",
+        (unsigned)width_px,
+        (unsigned)height_px,
+        options.cut ? "true" : "false");
+    if (written < 0 || (size_t)written >= sizeof(ptouch_buffer)) {
+        return send_status(req, "500 Internal Server Error");
+    }
+
+    httpd_resp_set_status(req, HTTPD_200);
+    httpd_resp_set_type(req, "application/json");
+    return httpd_resp_sendstr(req, (const char *)ptouch_buffer);
+}
+
+static esp_err_t ptouch_raw_handler(httpd_req_t *req)
+{
+    char content_type[64];
+    if (httpd_req_get_hdr_value_str(req, "content-type", content_type, sizeof(content_type)) != ESP_OK) {
+        content_type[0] = '\0';
+    }
+
+    ESP_LOGI(
+        TAG,
+        "POST %s len=%u content-type='%s'",
+        req->uri,
+        (unsigned)req->content_len,
+        content_type);
+
+    if (!content_type_matches(content_type, "application/octet-stream") &&
+        !content_type_matches(content_type, "application/x-ptouch")) {
+        ESP_LOGW(TAG, "unsupported content-type, expected application/octet-stream");
+        return send_status(req, "415 Unsupported Media Type");
+    }
+
+    if (req->content_len == 0) {
+        return send_status(req, "400 Bad Request");
+    }
+    if (req->content_len > sizeof(ptouch_buffer)) {
+        return send_status(req, "413 Payload Too Large");
+    }
+
+    esp_err_t recv_err = recv_request_body(req, ptouch_buffer, req->content_len);
+    if (recv_err != ESP_OK) {
+        return send_status(
+            req,
+            recv_err == ESP_ERR_TIMEOUT ? "408 Request Timeout" : "400 Bad Request");
+    }
+
+    size_t response_length = 0;
+    esp_err_t send_err = pt_send(
+        ptouch_buffer,
+        req->content_len,
+        ptouch_buffer,
+        sizeof(ptouch_buffer),
+        &response_length);
+    if (send_err != ESP_OK) {
+        ESP_LOGW(TAG, "pt_send failed: %s", esp_err_to_name(send_err));
+        return send_driver_error(req, send_err);
+    }
+
+    ESP_LOGI(
+        TAG,
+        "forwarded %u bytes, response %u bytes",
+        (unsigned)req->content_len,
+        (unsigned)response_length);
+
+    httpd_resp_set_status(req, HTTPD_200);
+    httpd_resp_set_type(req, "application/octet-stream");
+    return httpd_resp_send(
+        req,
+        response_length > 0 ? (const char *)ptouch_buffer : NULL,
+        (ssize_t)response_length);
+}
+
+static esp_err_t ptouch_settings_handler(httpd_req_t *req)
+{
+    char query[256];
+    esp_err_t err = get_query_string(req, query, sizeof(query));
+    if (err != ESP_OK) {
+        return send_status(req, err == ESP_ERR_INVALID_SIZE ? "414 URI Too Long" : "400 Bad Request");
+    }
+
+    pt_settings_t settings;
+    if (parse_settings_query(query, &settings) != ESP_OK) {
+        return send_status(req, "400 Bad Request");
+    }
+
+    err = pt_apply_settings(&settings);
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "pt_apply_settings failed: %s", esp_err_to_name(err));
+        return send_driver_error(req, err);
+    }
+
+    httpd_resp_set_status(req, HTTPD_200);
+    return httpd_resp_send(req, NULL, 0);
+}
+
+static esp_err_t ptouch_action_handler(httpd_req_t *req, esp_err_t err)
+{
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "%s action failed: %s", req->uri, esp_err_to_name(err));
+        return send_driver_error(req, err);
+    }
+    httpd_resp_set_status(req, HTTPD_200);
+    return httpd_resp_send(req, NULL, 0);
+}
+
+static esp_err_t ptouch_init_handler(httpd_req_t *req)
+{
+    return ptouch_action_handler(req, pt_initialize());
+}
+
+static esp_err_t ptouch_feed_handler(httpd_req_t *req)
+{
+    return ptouch_action_handler(req, pt_feed());
+}
+
+static esp_err_t ptouch_cut_handler(httpd_req_t *req)
+{
+    return ptouch_action_handler(req, pt_cut());
+}
+
+static esp_err_t ptouch_lf_handler(httpd_req_t *req)
+{
+    return ptouch_action_handler(req, pt_lf());
 }
 
 // ---------------------------------------- Other handlers -----------------------------------------
@@ -193,6 +752,7 @@ esp_err_t http_server_start(void)
     config.server_port = HTTP_SERVER_PORT;
     config.lru_purge_enable = true;
     config.max_open_sockets = 4;
+    config.max_uri_handlers = 16;
     config.recv_wait_timeout = HTTP_SERVER_RECV_WAIT_SECONDS;
 
     esp_err_t err = httpd_start(&server, &config);
@@ -206,6 +766,54 @@ esp_err_t http_server_start(void)
             .uri = "/xprinter/print",
             .method = HTTP_POST,
             .handler = xprinter_tspl_handler,
+            .user_ctx = NULL,
+        },
+        {
+            .uri = "/ptouch/status",
+            .method = HTTP_GET,
+            .handler = ptouch_status_handler,
+            .user_ctx = NULL,
+        },
+        {
+            .uri = "/ptouch/print",
+            .method = HTTP_POST,
+            .handler = ptouch_print_handler,
+            .user_ctx = NULL,
+        },
+        {
+            .uri = "/ptouch/raw",
+            .method = HTTP_POST,
+            .handler = ptouch_raw_handler,
+            .user_ctx = NULL,
+        },
+        {
+            .uri = "/ptouch/settings",
+            .method = HTTP_POST,
+            .handler = ptouch_settings_handler,
+            .user_ctx = NULL,
+        },
+        {
+            .uri = "/ptouch/init",
+            .method = HTTP_POST,
+            .handler = ptouch_init_handler,
+            .user_ctx = NULL,
+        },
+        {
+            .uri = "/ptouch/feed",
+            .method = HTTP_POST,
+            .handler = ptouch_feed_handler,
+            .user_ctx = NULL,
+        },
+        {
+            .uri = "/ptouch/cut",
+            .method = HTTP_POST,
+            .handler = ptouch_cut_handler,
+            .user_ctx = NULL,
+        },
+        {
+            .uri = "/ptouch/lf",
+            .method = HTTP_POST,
+            .handler = ptouch_lf_handler,
             .user_ctx = NULL,
         },
     };

@@ -3,6 +3,7 @@
 #include "hardware.h"
 #include "http_server.h"
 #include "led.h"
+#include "ptouch_2430pc.h"
 #include "usb.h"
 #include "wifi.h"
 #include "xprinter_365b.h"
@@ -20,6 +21,7 @@ void app_main(void)
 
     ERROR_CHECK(usb_init());
     ERROR_CHECK(xp_register());
+    ERROR_CHECK(pt_register());
     ERROR_CHECK(usb_start_monitor());
 
     ERROR_CHECK(http_server_start());
