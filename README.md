@@ -23,7 +23,7 @@ pio device monitor
 
 Logs are available over the DevKitC UART USB port at 115200 baud. The native USB OTG port is used as a USB Host for the printer.
 
-Web assets in `assets/` (Swagger UI, OpenAPI spec and 404 page) are embedded into the firmware; `scripts/gen_assets.py` regenerates `src/web_assets.c` automatically during `pio run`.
+Web assets in `assets/` (Swagger UI, OpenAPI spec and 404 page) are embedded into the firmware; `scripts/gen_assets.py` regenerates `src/assets.h` automatically during `pio run`.
 
 ## Configuration
 

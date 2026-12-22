@@ -6,6 +6,7 @@
 #include <string.h>
 #include <strings.h>
 
+#include "assets.h"
 #include "esp_http_server.h"
 #include "esp_log.h"
 #include "peetouch_2430pc.h"
@@ -16,11 +17,6 @@
 #define HTTP_SERVER_RECV_WAIT_SECONDS 1
 
 static const char *TAG = "http_server";
-
-extern const char web_index_html[];
-extern const char web_openapi_yaml[];
-extern const char web_404_html[];
-
 static httpd_handle_t server;
 static uint8_t xprinter_buffer[64 * 1024];
 static uint8_t peetouch_buffer[64 * 1024];
@@ -715,13 +711,13 @@ static esp_err_t peetouch_lf_handler(httpd_req_t *req)
 static esp_err_t root_get_handler(httpd_req_t *req)
 {
     httpd_resp_set_type(req, "text/html");
-    return httpd_resp_send(req, web_index_html, HTTPD_RESP_USE_STRLEN);
+    return httpd_resp_send(req, web_index_html, sizeof(web_index_html));
 }
 
 static esp_err_t openapi_get_handler(httpd_req_t *req)
 {
     httpd_resp_set_type(req, "application/yaml");
-    return httpd_resp_send(req, web_openapi_yaml, HTTPD_RESP_USE_STRLEN);
+    return httpd_resp_send(req, web_openapi_yaml, sizeof(web_openapi_yaml));
 }
 
 static esp_err_t not_found_handler(httpd_req_t *req, httpd_err_code_t error)
@@ -730,7 +726,7 @@ static esp_err_t not_found_handler(httpd_req_t *req, httpd_err_code_t error)
 
     httpd_resp_set_status(req, "404 Not Found");
     httpd_resp_set_type(req, "text/html");
-    return httpd_resp_send(req, web_404_html, HTTPD_RESP_USE_STRLEN);
+    return httpd_resp_send(req, web_404_html, sizeof(web_404_html));
 }
 
 // ----------------------------------------- Server setup ------------------------------------------

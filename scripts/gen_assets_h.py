@@ -9,7 +9,7 @@ except NameError:
     project_dir = Path(__file__).resolve().parent.parent
 
 assets_dir = project_dir / "assets"
-output_path = project_dir / "src" / "web_assets.c"
+output_path = project_dir / "src" / "assets.h"
 
 
 def c_bytes(path: Path) -> str:
@@ -26,14 +26,12 @@ def generate() -> str:
   parts = [
       "#include <stdint.h>",
       "",
-      f"const uint8_t web_index_html[] = {c_bytes(assets_dir / 'index.html')};",
+      f"const char web_index_html[] = {c_bytes(assets_dir / 'index.html')};",
       "",
-      (
-          "const uint8_t web_openapi_yaml[] ="
-          f" {c_bytes(assets_dir / 'openapi.yaml')};"
-      ),
+      "const char web_openapi_yaml[] ="
+      f" {c_bytes(assets_dir / 'openapi.yaml')};",
       "",
-      f"const uint8_t web_404_html[] = {c_bytes(assets_dir / '404.html')};",
+      f"const char web_404_html[] = {c_bytes(assets_dir / '404.html')};",
       "",
   ]
   return "\n".join(parts)
