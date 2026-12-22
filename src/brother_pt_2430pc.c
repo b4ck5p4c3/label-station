@@ -102,7 +102,8 @@ static esp_err_t pt_read_chunks_locked(
     }
 
     *out_length = 0;
-    uint32_t timeout_ms = first_timeout_ms;
+    TickType_t phase_start = xTaskGetTickCount();
+    uint32_t phase_timeout_ms = first_timeout_ms;
 
     for (;;) {
         if (*out_length >= capacity) {
@@ -117,12 +118,17 @@ static esp_err_t pt_read_chunks_locked(
             break;
         }
 
+        uint32_t elapsed_ms = (uint32_t)pdTICKS_TO_MS(xTaskGetTickCount() - phase_start);
+        if (elapsed_ms >= phase_timeout_ms) {
+            return *out_length > 0 ? ESP_OK : ESP_ERR_TIMEOUT;
+        }
+
         size_t length = 0;
         esp_err_t err = usb_bulk_read(
             &pt.bulk,
             buffer + *out_length,
             chunk,
-            timeout_ms,
+            phase_timeout_ms - elapsed_ms,
             &length);
 
         if (err == ESP_ERR_TIMEOUT) {
@@ -137,11 +143,14 @@ static esp_err_t pt_read_chunks_locked(
             length = chunk;
         }
 
-        *out_length += length;
-        if (length < chunk) {
-            break;
+        if (length == 0) {
+            vTaskDelay(1);
+            continue;
         }
-        timeout_ms = continue_timeout_ms;
+
+        *out_length += length;
+        phase_start = xTaskGetTickCount();
+        phase_timeout_ms = continue_timeout_ms;
     }
 
     return ESP_OK;
