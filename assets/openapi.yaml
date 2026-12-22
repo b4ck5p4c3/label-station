@@ -378,35 +378,62 @@ components:
           example: PT-2430PC
         head_width_px:
           type: integer
+          example: 128
         dpi:
           type: integer
+          example: 180
         media_width_mm:
           type: integer
+          example: 18
         printable_width_px:
           type: integer
+          example: 112
         media_type:
           type: integer
+          example: 1
         error:
           type: integer
+          example: 0
         mode:
           type: integer
+          example: 0
+          description: Not populated by PT-2430PC; always 0 in its status reply.
         density:
           type: integer
+          example: 0
+          description: Not populated by PT-2430PC; always 0 in its status reply.
         media_length:
           type: integer
+          example: 0
+          description: Not populated by PT-2430PC; always 0 in its status reply.
         status_type:
           type: integer
+          example: 0
+          description: 0 = status reply to ESC i S.
         phase_type:
           type: integer
+          example: 0
+          description: 0 = idle.
         phase_number:
           type: integer
+          example: 0
         notification_number:
           type: integer
+          example: 0
+          description: Not populated by PT-2430PC; always 0 in its status reply.
         tape_color:
           type: integer
+          example: 0
+          description: Not populated by PT-2430PC; always 0 in its status reply.
         text_color:
           type: integer
+          example: 0
+          description: Not populated by PT-2430PC; always 0 in its status reply.
         hw_setting:
           type: integer
+          example: 0
+          description: Not populated by PT-2430PC; always 0 in its status reply.
         raw:
           type: string
+          description: Raw 32-byte status packet as hex.
+          example: 802042305a300000000012010000000000000000000000000000000000000000
