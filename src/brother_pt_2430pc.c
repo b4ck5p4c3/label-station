@@ -1,4 +1,4 @@
-#include "peetouch_2430pc.h"
+#include "brother_pt_2430pc.h"
 
 #include <stdbool.h>
 #include <string.h>

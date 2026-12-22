@@ -9,7 +9,7 @@
 #include "assets.h"
 #include "esp_http_server.h"
 #include "esp_log.h"
-#include "peetouch_2430pc.h"
+#include "brother_pt_2430pc.h"
 #include "xprinter_365b.h"
 
 #define HTTP_SERVER_PORT 8080
