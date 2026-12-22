@@ -22,14 +22,14 @@ Logs are available over the DevKitC UART USB port at 115200 baud. The native USB
 
 Hardware settings and Wi-Fi credentials are in `src/hardware.h`.
 
-The printer driver starts an HTTP server on port `8080` after an XP-365B (`1fc9:2016`) is connected. The endpoint is:
+The HTTP server starts on port `8080` independently of the printer. The endpoint is:
 
 ```text
-POST /tspl
+POST /xprinter/print
 Content-Type: application/tspl
 ```
 
-The request body is forwarded to the printer's USB bulk OUT endpoint. Any reply from the printer's bulk IN endpoint is returned in the HTTP response body.
+The request body is forwarded to the printer's USB bulk OUT endpoint. Any reply from the printer's bulk IN endpoint is returned in the HTTP response body. If the printer is not connected, the server returns `503 Service Unavailable`.
 
 Example:
 
@@ -37,7 +37,7 @@ Example:
 printf 'SIZE 50 mm,30 mm\r\nGAP 2 mm,0\r\nCLS\r\nTEXT 10,10,"3",0,1,1,"HELLO"\r\nPRINT 1,1\r\n' > test.tspl
 curl -i -X POST --data-binary @test.tspl \
   -H "Content-Type: application/tspl" \
-  http://<esp-ip>:8080/tspl
+  http://<esp-ip>:8080/xprinter/print
 ```
 
 Only `application/tspl` is accepted; this is required and documented intentionally. Requests with other content types receive `415 Unsupported Media Type`.

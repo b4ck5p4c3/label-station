@@ -1,9 +1,11 @@
 #include "error.h"
 #include "esp_log.h"
 #include "hardware.h"
+#include "http_server.h"
 #include "led.h"
 #include "usb.h"
 #include "wifi.h"
+#include "xprinter_365b.h"
 
 static const char *TAG = "labelstation";
 
@@ -17,7 +19,10 @@ void app_main(void)
     ERROR_CHECK(wifi_connect(WIFI_SSID, WIFI_PASSWORD));
 
     ERROR_CHECK(usb_init());
+    ERROR_CHECK(xp_register());
     ERROR_CHECK(usb_start_monitor());
+
+    ERROR_CHECK(http_server_start());
 
     ESP_LOGI(TAG, "ready");
 }

@@ -1,72 +1,236 @@
 #include "usb.h"
 
+#include <stdbool.h>
+#include <string.h>
+
 #include "error.h"
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
 #include "freertos/task.h"
-#include "hardware.h"
 #include "usb/usb_host.h"
-#include "xprinter_365b.h"
 
-#define USB_CLIENT_EVENT_QUEUE_LEN 16
+#define USB_CLIENT_EVENT_QUEUE_LEN 32
 #define USB_LIB_TASK_STACK 4096
 #define USB_LIB_TASK_PRIORITY 2
 #define USB_PUMP_TASK_STACK 4096
 #define USB_PUMP_TASK_PRIORITY 5
 #define USB_MONITOR_TASK_STACK 4096
 #define USB_MONITOR_TASK_PRIORITY 4
+#define USB_DRIVER_MAX 4
+#define USB_ACTIVE_DEVICE_MAX 8
 
 static const char *TAG = "usb";
 
-typedef struct {
-    uint16_t vid;
-    uint16_t pid;
-    const char *name;
-    esp_err_t (*start)(usb_host_client_handle_t client, usb_device_handle_t device, void **driver_ctx);
-    void (*stop)(void *driver_ctx);
-} usb_device_driver_t;
+struct usb_driver {
+    bool used;
+    usb_driver_config_t config;
+};
 
-static esp_err_t xprinter_start_wrapper(
-    usb_host_client_handle_t client,
-    usb_device_handle_t device,
-    void **driver_ctx)
+typedef struct {
+    bool used;
+    usb_device_handle_t device;
+    usb_driver_t *driver;
+} usb_active_device_t;
+
+static usb_host_client_handle_t client;
+static QueueHandle_t client_events;
+static usb_driver_t drivers[USB_DRIVER_MAX];
+static usb_active_device_t active_devices[USB_ACTIVE_DEVICE_MAX];
+static portMUX_TYPE driver_mux = portMUX_INITIALIZER_UNLOCKED;
+static bool monitor_started;
+
+static void client_event_cb(const usb_host_client_event_msg_t *event, void *arg)
 {
-    xprinter_365b_t *printer = NULL;
-    esp_err_t err = xprinter_365b_start(client, device, &printer);
-    if (err == ESP_OK) {
-        *driver_ctx = printer;
+    (void)arg;
+    if (xQueueSend(client_events, event, 0) != pdTRUE) {
+        ESP_LOGE(TAG, "event queue full, dropping event %d", event->event);
     }
+}
+
+static void pump_task(void *arg)
+{
+    (void)arg;
+
+    for (;;) {
+        esp_err_t err = usb_host_client_handle_events(client, pdMS_TO_TICKS(10));
+        if (err != ESP_OK && err != ESP_ERR_TIMEOUT) {
+            FATAL("usb_host_client_handle_events failed: %s", esp_err_to_name(err));
+        }
+    }
+}
+
+static void lib_task(void *arg)
+{
+    (void)arg;
+
+    for (;;) {
+        uint32_t flags = 0;
+        esp_err_t err = usb_host_lib_handle_events(portMAX_DELAY, &flags);
+        if (err != ESP_OK && err != ESP_ERR_TIMEOUT) {
+            FATAL("usb_host_lib_handle_events failed: %s", esp_err_to_name(err));
+        }
+    }
+}
+
+static void monitor_task(void *arg);
+
+esp_err_t usb_init(void)
+{
+    if (client != NULL) {
+        return ESP_OK;
+    }
+
+    memset(drivers, 0, sizeof(drivers));
+    memset(active_devices, 0, sizeof(active_devices));
+
+    client_events = xQueueCreate(USB_CLIENT_EVENT_QUEUE_LEN, sizeof(usb_host_client_event_msg_t));
+    if (client_events == NULL) {
+        return ESP_ERR_NO_MEM;
+    }
+
+    usb_host_config_t host_config = {
+        .skip_phy_setup = false,
+        .intr_flags = ESP_INTR_FLAG_LEVEL1,
+    };
+    esp_err_t err = usb_host_install(&host_config);
+    if (err != ESP_OK) {
+        vQueueDelete(client_events);
+        client_events = NULL;
+        return err;
+    }
+
+    usb_host_client_config_t client_config = {
+        .is_synchronous = false,
+        .max_num_event_msg = USB_CLIENT_EVENT_QUEUE_LEN,
+        .async = {
+            .client_event_callback = client_event_cb,
+            .callback_arg = NULL,
+        },
+    };
+    err = usb_host_client_register(&client_config, &client);
+    if (err != ESP_OK) {
+        usb_host_uninstall();
+        vQueueDelete(client_events);
+        client_events = NULL;
+        return err;
+    }
+
+    TaskHandle_t lib_task_handle = NULL;
+    if (xTaskCreate(lib_task, "usb_lib", USB_LIB_TASK_STACK, NULL, USB_LIB_TASK_PRIORITY, &lib_task_handle) != pdPASS) {
+        err = ESP_ERR_NO_MEM;
+        goto fail_client;
+    }
+
+    if (xTaskCreate(pump_task, "usb_pump", USB_PUMP_TASK_STACK, NULL, USB_PUMP_TASK_PRIORITY, NULL) != pdPASS) {
+        vTaskDelete(lib_task_handle);
+        err = ESP_ERR_NO_MEM;
+        goto fail_client;
+    }
+
+    return ESP_OK;
+
+fail_client:
+    usb_host_client_deregister(client);
+    client = NULL;
+    usb_host_uninstall();
+    vQueueDelete(client_events);
+    client_events = NULL;
     return err;
 }
 
-static void xprinter_stop_wrapper(void *driver_ctx)
+esp_err_t usb_driver_register(const usb_driver_config_t *config, usb_driver_t **out_driver)
 {
-    xprinter_365b_stop((xprinter_365b_t *)driver_ctx);
+    if (config == NULL || config->on_new_dev == NULL || config->name == NULL || out_driver == NULL) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    *out_driver = NULL;
+
+    esp_err_t result = ESP_ERR_NO_MEM;
+
+    taskENTER_CRITICAL(&driver_mux);
+
+    for (size_t i = 0; i < USB_DRIVER_MAX; i++) {
+        if (drivers[i].used &&
+            drivers[i].config.vid == config->vid &&
+            drivers[i].config.pid == config->pid) {
+            result = ESP_ERR_INVALID_STATE;
+            goto out;
+        }
+    }
+
+    for (size_t i = 0; i < USB_DRIVER_MAX; i++) {
+        if (!drivers[i].used) {
+            drivers[i].used = true;
+            drivers[i].config = *config;
+            *out_driver = &drivers[i];
+            result = ESP_OK;
+            break;
+        }
+    }
+
+out:
+    taskEXIT_CRITICAL(&driver_mux);
+    return result;
 }
 
-static const usb_device_driver_t s_drivers[] = {
-    {
-        .vid = PRINTER_VID,
-        .pid = PRINTER_PID,
-        .name = "XP-365B",
-        .start = xprinter_start_wrapper,
-        .stop = xprinter_stop_wrapper,
-    },
-};
-
-static usb_host_client_handle_t s_usb_client;
-static QueueHandle_t s_usb_client_events;
-static usb_device_handle_t s_active_device;
-static const usb_device_driver_t *s_active_driver;
-static void *s_active_driver_ctx;
-static bool s_usb_monitor_started;
-
-static const usb_device_driver_t *find_driver(const usb_device_desc_t *desc)
+esp_err_t usb_start_monitor(void)
 {
-    for (size_t i = 0; i < sizeof(s_drivers) / sizeof(s_drivers[0]); i++) {
-        if (s_drivers[i].vid == desc->idVendor && s_drivers[i].pid == desc->idProduct) {
-            return &s_drivers[i];
+    if (monitor_started) {
+        return ESP_OK;
+    }
+    if (client == NULL || client_events == NULL) {
+        return ESP_ERR_INVALID_STATE;
+    }
+
+    if (xTaskCreate(
+            monitor_task,
+            "usb_monitor",
+            USB_MONITOR_TASK_STACK,
+            NULL,
+            USB_MONITOR_TASK_PRIORITY,
+            NULL) != pdPASS) {
+        return ESP_ERR_NO_MEM;
+    }
+
+    monitor_started = true;
+    return ESP_OK;
+}
+
+static usb_driver_t *find_driver(const usb_device_desc_t *desc)
+{
+    usb_driver_t *driver = NULL;
+
+    taskENTER_CRITICAL(&driver_mux);
+
+    for (size_t i = 0; i < USB_DRIVER_MAX; i++) {
+        if (drivers[i].used &&
+            drivers[i].config.vid == desc->idVendor &&
+            drivers[i].config.pid == desc->idProduct) {
+            driver = &drivers[i];
+            break;
+        }
+    }
+
+    taskEXIT_CRITICAL(&driver_mux);
+    return driver;
+}
+
+static usb_active_device_t *find_free_active_device(void)
+{
+    for (size_t i = 0; i < USB_ACTIVE_DEVICE_MAX; i++) {
+        if (!active_devices[i].used) {
+            return &active_devices[i];
+        }
+    }
+    return NULL;
+}
+
+static usb_active_device_t *find_active_device(usb_device_handle_t device)
+{
+    for (size_t i = 0; i < USB_ACTIVE_DEVICE_MAX; i++) {
+        if (active_devices[i].used && active_devices[i].device == device) {
+            return &active_devices[i];
         }
     }
     return NULL;
@@ -75,7 +239,7 @@ static const usb_device_driver_t *find_driver(const usb_device_desc_t *desc)
 static void handle_new_device(uint8_t address)
 {
     usb_device_handle_t device = NULL;
-    esp_err_t err = usb_host_device_open(s_usb_client, address, &device);
+    esp_err_t err = usb_host_device_open(client, address, &device);
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "open device %u failed: %s", address, esp_err_to_name(err));
         return;
@@ -85,60 +249,66 @@ static void handle_new_device(uint8_t address)
     err = usb_host_get_device_descriptor(device, &desc);
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "get device descriptor failed: %s", esp_err_to_name(err));
-        usb_host_device_close(s_usb_client, device);
+        usb_host_device_close(client, device);
         return;
     }
 
     ESP_LOGI(TAG, "device connected: addr=%u vid=0x%04x pid=0x%04x", address, desc->idVendor, desc->idProduct);
 
-    if (s_active_device != NULL) {
-        ESP_LOGW(TAG, "another device is active, closing new device");
-        usb_host_device_close(s_usb_client, device);
-        return;
-    }
-
-    const usb_device_driver_t *driver = find_driver(desc);
+    usb_driver_t *driver = find_driver(desc);
     if (driver == NULL) {
         ESP_LOGI(TAG, "no driver for vid=0x%04x pid=0x%04x", desc->idVendor, desc->idProduct);
-        usb_host_device_close(s_usb_client, device);
+        usb_host_device_close(client, device);
         return;
     }
 
-    void *driver_ctx = NULL;
-    err = driver->start(s_usb_client, device, &driver_ctx);
+    usb_active_device_t *slot = find_free_active_device();
+    if (slot == NULL) {
+        ESP_LOGE(TAG, "active device table full");
+        usb_host_device_close(client, device);
+        return;
+    }
+
+    slot->used = true;
+    slot->device = device;
+    slot->driver = driver;
+
+    err = driver->config.on_new_dev(driver, client, device);
     if (err != ESP_OK) {
-        ESP_LOGE(TAG, "%s start failed: %s", driver->name, esp_err_to_name(err));
-        usb_host_device_close(s_usb_client, device);
+        ESP_LOGE(TAG, "%s attach failed: %s", driver->config.name, esp_err_to_name(err));
+        slot->used = false;
+        slot->device = NULL;
+        slot->driver = NULL;
+        usb_host_device_close(client, device);
         return;
     }
 
-    s_active_device = device;
-    s_active_driver = driver;
-    s_active_driver_ctx = driver_ctx;
-    ESP_LOGI(TAG, "%s driver started", driver->name);
+    ESP_LOGI(TAG, "%s attached", driver->config.name);
 }
 
 static void handle_device_gone(usb_device_handle_t device)
 {
-    if (s_active_device == NULL || s_active_device != device) {
+    usb_active_device_t *slot = find_active_device(device);
+    if (slot == NULL) {
         ESP_LOGW(TAG, "device gone event for unknown device");
         return;
     }
 
-    const char *driver_name = s_active_driver != NULL ? s_active_driver->name : "device";
-    if (s_active_driver != NULL && s_active_driver->stop != NULL) {
-        s_active_driver->stop(s_active_driver_ctx);
+    usb_driver_t *driver = slot->driver;
+
+    slot->used = false;
+    slot->device = NULL;
+    slot->driver = NULL;
+
+    if (driver->config.on_dev_gone != NULL) {
+        driver->config.on_dev_gone(driver, device);
     }
 
-    esp_err_t err = usb_host_device_close(s_usb_client, device);
+    esp_err_t err = usb_host_device_close(client, device);
     if (err != ESP_OK) {
         ESP_LOGW(TAG, "close device failed: %s", esp_err_to_name(err));
     }
-
-    ESP_LOGI(TAG, "%s disconnected", driver_name);
-    s_active_device = NULL;
-    s_active_driver = NULL;
-    s_active_driver_ctx = NULL;
+    ESP_LOGI(TAG, "%s disconnected", driver->config.name);
 }
 
 static void handle_usb_event(const usb_host_client_event_msg_t *event)
@@ -162,129 +332,14 @@ static void handle_usb_event(const usb_host_client_event_msg_t *event)
     }
 }
 
-static void usb_client_event_cb(const usb_host_client_event_msg_t *event, void *arg)
-{
-    (void)arg;
-    if (xQueueSend(s_usb_client_events, event, 0) != pdTRUE) {
-        ESP_LOGE(TAG, "event queue full, dropping event %d", event->event);
-    }
-}
-
-static void usb_pump_task(void *arg)
-{
-    (void)arg;
-
-    for (;;) {
-        esp_err_t err = usb_host_client_handle_events(s_usb_client, pdMS_TO_TICKS(10));
-        if (err != ESP_OK && err != ESP_ERR_TIMEOUT) {
-            FATAL("usb_host_client_handle_events failed: %s", esp_err_to_name(err));
-        }
-    }
-}
-
-static void usb_monitor_task(void *arg)
+static void monitor_task(void *arg)
 {
     (void)arg;
 
     for (;;) {
         usb_host_client_event_msg_t event;
-        if (xQueueReceive(s_usb_client_events, &event, portMAX_DELAY) == pdTRUE) {
+        if (xQueueReceive(client_events, &event, portMAX_DELAY) == pdTRUE) {
             handle_usb_event(&event);
         }
     }
-}
-
-static void usb_lib_task(void *arg)
-{
-    (void)arg;
-
-    for (;;) {
-        uint32_t flags = 0;
-        esp_err_t err = usb_host_lib_handle_events(portMAX_DELAY, &flags);
-        if (err != ESP_OK && err != ESP_ERR_TIMEOUT) {
-            FATAL("usb_host_lib_handle_events failed: %s", esp_err_to_name(err));
-        }
-    }
-}
-
-esp_err_t usb_init(void)
-{
-    if (s_usb_client != NULL) {
-        return ESP_OK;
-    }
-
-    s_usb_client_events = xQueueCreate(USB_CLIENT_EVENT_QUEUE_LEN, sizeof(usb_host_client_event_msg_t));
-    if (s_usb_client_events == NULL) {
-        return ESP_ERR_NO_MEM;
-    }
-
-    usb_host_config_t host_config = {
-        .skip_phy_setup = false,
-        .intr_flags = ESP_INTR_FLAG_LEVEL1,
-    };
-    esp_err_t err = usb_host_install(&host_config);
-    if (err != ESP_OK) {
-        vQueueDelete(s_usb_client_events);
-        s_usb_client_events = NULL;
-        return err;
-    }
-
-    usb_host_client_config_t client_config = {
-        .is_synchronous = false,
-        .max_num_event_msg = USB_CLIENT_EVENT_QUEUE_LEN,
-        .async = {
-            .client_event_callback = usb_client_event_cb,
-            .callback_arg = NULL,
-        },
-    };
-    err = usb_host_client_register(&client_config, &s_usb_client);
-    if (err != ESP_OK) {
-        usb_host_uninstall();
-        vQueueDelete(s_usb_client_events);
-        s_usb_client_events = NULL;
-        return err;
-    }
-
-    if (xTaskCreate(usb_lib_task, "usb_lib", USB_LIB_TASK_STACK, NULL, USB_LIB_TASK_PRIORITY, NULL) != pdPASS) {
-        err = ESP_ERR_NO_MEM;
-        goto fail_client;
-    }
-
-    if (xTaskCreate(usb_pump_task, "usb_pump", USB_PUMP_TASK_STACK, NULL, USB_PUMP_TASK_PRIORITY, NULL) != pdPASS) {
-        err = ESP_ERR_NO_MEM;
-        goto fail_client;
-    }
-
-    return ESP_OK;
-
-fail_client:
-    usb_host_client_deregister(s_usb_client);
-    s_usb_client = NULL;
-    usb_host_uninstall();
-    vQueueDelete(s_usb_client_events);
-    s_usb_client_events = NULL;
-    return err;
-}
-
-esp_err_t usb_start_monitor(void)
-{
-    if (s_usb_client == NULL || s_usb_client_events == NULL) {
-        return ESP_ERR_INVALID_STATE;
-    }
-    if (s_usb_monitor_started) {
-        return ESP_OK;
-    }
-
-    if (xTaskCreate(
-            usb_monitor_task,
-            "usb_monitor",
-            USB_MONITOR_TASK_STACK,
-            NULL,
-            USB_MONITOR_TASK_PRIORITY,
-            NULL) != pdPASS) {
-        return ESP_ERR_NO_MEM;
-    }
-
-    s_usb_monitor_started = true;
-    return ESP_OK;
 }

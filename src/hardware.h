@@ -2,15 +2,8 @@
 
 #include <stdint.h>
 
-#ifndef RGB_LED_GPIO
 #define RGB_LED_GPIO 38
-#endif
-
 #define RGB_LED_RESOLUTION_HZ 10000000
-
-#define PRINTER_VID 0x1fc9
-#define PRINTER_PID 0x2016
-#define PRINTER_INTERFACE 0
 
 #define USB_CHUNK_SIZE 4096
 #define USB_TIMEOUT_MS 5000
