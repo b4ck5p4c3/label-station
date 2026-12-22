@@ -1,4 +1,4 @@
-#include "ptouch_2430pc.h"
+#include "peetouch_2430pc.h"
 
 #include <stdbool.h>
 #include <string.h>
@@ -11,23 +11,23 @@
 #include "usb.h"
 #include "usb_bulk.h"
 
-#define PTOUCH_2430PC_VID 0x04f9
-#define PTOUCH_2430PC_PID 0x202d
-#define PTOUCH_INTERFACE 0
-#define PTOUCH_RESPONSE_TIMEOUT_MS 250
-#define PTOUCH_RESPONSE_CONTINUE_TIMEOUT_MS 100
-#define PTOUCH_STATUS_TIMEOUT_MS 500
-#define PTOUCH_STATUS_ATTEMPTS 5
-#define PTOUCH_STATUS_RETRY_DELAY_MS 50
-#define PTOUCH_STATUS_LENGTH 32
-#define PTOUCH_STATUS_BUFFER_LENGTH 64
-#define PTOUCH_STATUS_HEADER_0 0x80
-#define PTOUCH_STATUS_HEADER_1 0x20
-#define PTOUCH_RASTER_LINE_COMMAND 'G'
-#define PTOUCH_RASTER_BATCH_SIZE 128
-#define PTOUCH_DEFAULT_MARGIN_DOTS 20
+#define peetouch_2430PC_VID 0x04f9
+#define peetouch_2430PC_PID 0x202d
+#define peetouch_INTERFACE 0
+#define peetouch_RESPONSE_TIMEOUT_MS 250
+#define peetouch_RESPONSE_CONTINUE_TIMEOUT_MS 100
+#define peetouch_STATUS_TIMEOUT_MS 500
+#define peetouch_STATUS_ATTEMPTS 5
+#define peetouch_STATUS_RETRY_DELAY_MS 50
+#define peetouch_STATUS_LENGTH 32
+#define peetouch_STATUS_BUFFER_LENGTH 64
+#define peetouch_STATUS_HEADER_0 0x80
+#define peetouch_STATUS_HEADER_1 0x20
+#define peetouch_RASTER_LINE_COMMAND 'G'
+#define peetouch_RASTER_BATCH_SIZE 128
+#define peetouch_DEFAULT_MARGIN_DOTS 20
 
-static const char *TAG = "ptouch_2430pc";
+static const char *TAG = "peetouch_2430pc";
 
 typedef struct {
     usb_driver_t *driver;
@@ -225,8 +225,8 @@ esp_err_t pt_send(
         response + *response_length,
         response_capacity - *response_length,
         0,
-        PTOUCH_RESPONSE_TIMEOUT_MS,
-        PTOUCH_RESPONSE_CONTINUE_TIMEOUT_MS,
+        peetouch_RESPONSE_TIMEOUT_MS,
+        peetouch_RESPONSE_CONTINUE_TIMEOUT_MS,
         &response_bytes);
 
     *response_length += response_bytes;
@@ -243,10 +243,10 @@ out:
     return err;
 }
 
-static void parse_status(const uint8_t raw[PTOUCH_STATUS_LENGTH], pt_status_t *status)
+static void parse_status(const uint8_t raw[peetouch_STATUS_LENGTH], pt_status_t *status)
 {
     memset(status, 0, sizeof(*status));
-    memcpy(status->raw, raw, PTOUCH_STATUS_LENGTH);
+    memcpy(status->raw, raw, peetouch_STATUS_LENGTH);
     status->error = (uint16_t)raw[8] | ((uint16_t)raw[9] << 8);
     status->media_width_mm = raw[10];
     status->media_type = raw[11];
@@ -268,11 +268,11 @@ static void parse_status(const uint8_t raw[PTOUCH_STATUS_LENGTH], pt_status_t *s
 
 static esp_err_t pt_get_status_locked(pt_status_t *status)
 {
-    uint8_t raw[PTOUCH_STATUS_BUFFER_LENGTH];
+    uint8_t raw[peetouch_STATUS_BUFFER_LENGTH];
     bool initialized = false;
     esp_err_t err = ESP_ERR_TIMEOUT;
 
-    for (int attempt = 0; attempt < PTOUCH_STATUS_ATTEMPTS; attempt++) {
+    for (int attempt = 0; attempt < peetouch_STATUS_ATTEMPTS; attempt++) {
         if (attempt == 1 && !initialized) {
             err = pt_write_locked(cmd_init, sizeof(cmd_init));
             if (err != ESP_OK) {
@@ -290,9 +290,9 @@ static esp_err_t pt_get_status_locked(pt_status_t *status)
         esp_err_t read_err = pt_read_chunks_locked(
             raw,
             sizeof(raw),
-            PTOUCH_STATUS_LENGTH,
-            PTOUCH_STATUS_TIMEOUT_MS,
-            PTOUCH_RESPONSE_CONTINUE_TIMEOUT_MS,
+            peetouch_STATUS_LENGTH,
+            peetouch_STATUS_TIMEOUT_MS,
+            peetouch_RESPONSE_CONTINUE_TIMEOUT_MS,
             &length);
 
         if (read_err == ESP_ERR_NOT_SUPPORTED) {
@@ -300,9 +300,9 @@ static esp_err_t pt_get_status_locked(pt_status_t *status)
         }
 
         if (read_err == ESP_OK &&
-            length >= PTOUCH_STATUS_LENGTH &&
-            raw[0] == PTOUCH_STATUS_HEADER_0 &&
-            raw[1] == PTOUCH_STATUS_HEADER_1) {
+            length >= peetouch_STATUS_LENGTH &&
+            raw[0] == peetouch_STATUS_HEADER_0 &&
+            raw[1] == peetouch_STATUS_HEADER_1) {
             parse_status(raw, status);
             return ESP_OK;
         }
@@ -314,8 +314,8 @@ static esp_err_t pt_get_status_locked(pt_status_t *status)
             err = read_err;
         }
 
-        if (attempt + 1 < PTOUCH_STATUS_ATTEMPTS) {
-            vTaskDelay(pdMS_TO_TICKS(PTOUCH_STATUS_RETRY_DELAY_MS));
+        if (attempt + 1 < peetouch_STATUS_ATTEMPTS) {
+            vTaskDelay(pdMS_TO_TICKS(peetouch_STATUS_RETRY_DELAY_MS));
         }
     }
 
@@ -551,11 +551,11 @@ static esp_err_t pt_configure_print_locked(
         has_margin = true;
     }
     else if (!auto_cut) {
-        margin = PTOUCH_DEFAULT_MARGIN_DOTS;
+        margin = peetouch_DEFAULT_MARGIN_DOTS;
         has_margin = true;
     }
-    if (has_margin && !auto_cut && margin < PTOUCH_DEFAULT_MARGIN_DOTS) {
-        margin = PTOUCH_DEFAULT_MARGIN_DOTS;
+    if (has_margin && !auto_cut && margin < peetouch_DEFAULT_MARGIN_DOTS) {
+        margin = peetouch_DEFAULT_MARGIN_DOTS;
     }
     if (has_margin) {
         return pt_set_margin_locked(margin);
@@ -571,18 +571,18 @@ static esp_err_t pt_write_bitmap_locked(
     size_t stride,
     bool cut)
 {
-    static uint8_t batch[PTOUCH_RASTER_BATCH_SIZE];
+    static uint8_t batch[peetouch_RASTER_BATCH_SIZE];
     size_t batch_used = 0;
 
-    uint8_t packet[3 + PTOUCH_HEAD_WIDTH_BYTES];
-    packet[0] = PTOUCH_RASTER_LINE_COMMAND;
-    packet[1] = PTOUCH_HEAD_WIDTH_BYTES;
+    uint8_t packet[3 + peetouch_HEAD_WIDTH_BYTES];
+    packet[0] = peetouch_RASTER_LINE_COMMAND;
+    packet[1] = peetouch_HEAD_WIDTH_BYTES;
     packet[2] = 0x00;
 
-    size_t head_offset = (PTOUCH_HEAD_WIDTH_PX / 2) - (height_px / 2);
+    size_t head_offset = (peetouch_HEAD_WIDTH_PX / 2) - (height_px / 2);
 
     for (size_t x = 0; x < width_px; x++) {
-        memset(packet + 3, 0, PTOUCH_HEAD_WIDTH_BYTES);
+        memset(packet + 3, 0, peetouch_HEAD_WIDTH_BYTES);
 
         uint8_t input_mask = (uint8_t)(0x80u >> (x & 7u));
         size_t input_byte = x >> 3;
@@ -592,7 +592,7 @@ static esp_err_t pt_write_bitmap_locked(
                 continue;
             }
             size_t dot = head_offset + (height_px - 1 - y);
-            size_t byte_index = PTOUCH_HEAD_WIDTH_BYTES - 1 - (dot >> 3);
+            size_t byte_index = peetouch_HEAD_WIDTH_BYTES - 1 - (dot >> 3);
             packet[3 + byte_index] |= (uint8_t)(1u << (dot & 7u));
         }
 
@@ -628,7 +628,7 @@ esp_err_t pt_print_bitmap(
     const pt_print_options_t *options)
 {
     if (pixels == NULL || width_px == 0 || height_px == 0 ||
-        height_px > PTOUCH_HEAD_WIDTH_PX) {
+        height_px > peetouch_HEAD_WIDTH_PX) {
         return ESP_ERR_INVALID_ARG;
     }
 
@@ -701,7 +701,7 @@ static esp_err_t pt_new_device(
         goto done;
     }
 
-    err = usb_bulk_open(&pt.bulk, client, device, PTOUCH_INTERFACE);
+    err = usb_bulk_open(&pt.bulk, client, device, peetouch_INTERFACE);
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "PT-2430PC start failed: %s", esp_err_to_name(err));
         goto done;
@@ -753,8 +753,8 @@ esp_err_t pt_register(void)
     }
 
     const usb_driver_config_t config = {
-        .vid = PTOUCH_2430PC_VID,
-        .pid = PTOUCH_2430PC_PID,
+        .vid = peetouch_2430PC_VID,
+        .pid = peetouch_2430PC_PID,
         .name = "PT-2430PC",
         .on_new_dev = pt_new_device,
         .on_dev_gone = pt_device_gone,

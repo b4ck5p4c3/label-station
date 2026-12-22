@@ -11,7 +11,7 @@ servers:
 tags:
   - name: xprinter
     description: Xprinter XP-365B TSPL printer
-  - name: ptouch
+  - name: peetouch
     description: Brother PT-2430PC label printer
 
 paths:
@@ -56,18 +56,18 @@ paths:
         '504':
           description: Printer is busy or timed out.
 
-  /ptouch/status:
+  /peetouch/status:
     get:
-      tags: [ptouch]
+      tags: [peetouch]
       summary: Get PT-2430PC status
-      operationId: ptouchStatus
+      operationId: peetouchStatus
       responses:
         '200':
           description: Printer status.
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/PtouchStatus'
+                $ref: '#/components/schemas/peetouchStatus'
         '400':
           description: Invalid query parameters.
         '500':
@@ -90,11 +90,11 @@ paths:
         '504':
           description: Printer is busy or timed out.
 
-  /ptouch/print:
+  /peetouch/print:
     post:
-      tags: [ptouch]
+      tags: [peetouch]
       summary: Print a raw 1-bit bitmap
-      operationId: ptouchPrint
+      operationId: peetouchPrint
       parameters:
         - $ref: '#/components/parameters/width'
         - $ref: '#/components/parameters/height'
@@ -151,11 +151,11 @@ paths:
         '504':
           description: Printer is busy or timed out.
 
-  /ptouch/raw:
+  /peetouch/raw:
     post:
-      tags: [ptouch]
+      tags: [peetouch]
       summary: Send raw bytes to the printer
-      operationId: ptouchRaw
+      operationId: peetouchRaw
       requestBody:
         required: true
         content:
@@ -163,7 +163,7 @@ paths:
             schema:
               type: string
               format: binary
-          application/x-ptouch:
+          application/x-peetouch:
             schema:
               type: string
               format: binary
@@ -190,11 +190,11 @@ paths:
         '504':
           description: Printer is busy or timed out.
 
-  /ptouch/settings:
+  /peetouch/settings:
     post:
-      tags: [ptouch]
+      tags: [peetouch]
       summary: Apply printer settings
-      operationId: ptouchSettings
+      operationId: peetouchSettings
       parameters:
         - $ref: '#/components/parameters/autoCut'
         - $ref: '#/components/parameters/mirror'
@@ -220,11 +220,11 @@ paths:
         '504':
           description: Printer is busy or timed out.
 
-  /ptouch/init:
+  /peetouch/init:
     post:
-      tags: [ptouch]
+      tags: [peetouch]
       summary: Initialize printer
-      operationId: ptouchInit
+      operationId: peetouchInit
       responses:
         '200':
           description: Printer initialized.
@@ -235,11 +235,11 @@ paths:
         '504':
           description: Printer is busy or timed out.
 
-  /ptouch/feed:
+  /peetouch/feed:
     post:
-      tags: [ptouch]
+      tags: [peetouch]
       summary: Feed one blank line
-      operationId: ptouchFeed
+      operationId: peetouchFeed
       responses:
         '200':
           description: Paper fed.
@@ -250,11 +250,11 @@ paths:
         '504':
           description: Printer is busy or timed out.
 
-  /ptouch/cut:
+  /peetouch/cut:
     post:
-      tags: [ptouch]
+      tags: [peetouch]
       summary: Cut the tape
-      operationId: ptouchCut
+      operationId: peetouchCut
       responses:
         '200':
           description: Tape cut.
@@ -265,11 +265,11 @@ paths:
         '504':
           description: Printer is busy or timed out.
 
-  /ptouch/lf:
+  /peetouch/lf:
     post:
-      tags: [ptouch]
+      tags: [peetouch]
       summary: Send line feed
-      operationId: ptouchLf
+      operationId: peetouchLf
       responses:
         '200':
           description: Line feed sent.
@@ -367,7 +367,7 @@ components:
         minimum: 0
         maximum: 65535
   schemas:
-    PtouchStatus:
+    peetouchStatus:
       type: object
       properties:
         connected:

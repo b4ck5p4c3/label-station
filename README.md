@@ -58,7 +58,7 @@ All endpoints return `503 Service Unavailable` when the PT-2430PC is not connect
 ### Status
 
 ```text
-GET /ptouch/status
+GET /peetouch/status
 ```
 
 Returns JSON with tape width in millimetres (`media_width_mm`), printable width in pixels (`printable_width_px`), media type, error bits, mode, density, colours and the raw 32-byte status frame as hex. When disconnected it returns `503` with `{"connected":false,"model":"PT-2430PC"}`.
@@ -66,7 +66,7 @@ Returns JSON with tape width in millimetres (`media_width_mm`), printable width 
 ### Print bitmap
 
 ```text
-POST /ptouch/print?width=200&height=70
+POST /peetouch/print?width=200&height=70
 Content-Type: application/octet-stream
 ```
 
@@ -80,7 +80,7 @@ Optional query parameters:
 - `density=1..5` — `ESC i D` print density
 - `margin=<dots>` — `ESC i d` margin in dots
 
-Groups not specified in the print query keep the values set through `/ptouch/settings`; if no stored value exists, the defaults above are used. A specified mode or advanced group is sent as a complete byte with omitted flags in that group set to 0.
+Groups not specified in the print query keep the values set through `/peetouch/settings`; if no stored value exists, the defaults above are used. A specified mode or advanced group is sent as a complete byte with omitted flags in that group set to 0.
 
 Example:
 
@@ -88,21 +88,21 @@ Example:
 python3 -c "open('label.bin','wb').write(bytes([0xff]*25)*70)"
 curl -i -X POST --data-binary @label.bin \
   -H "Content-Type: application/octet-stream" \
-  'http://<esp-ip>:8080/ptouch/print?width=200&height=70&cut=1&density=3'
+  'http://<esp-ip>:8080/peetouch/print?width=200&height=70&cut=1&density=3'
 ```
 
 ### Settings
 
 ```text
-POST /ptouch/settings?density=3&auto_cut=1&mirror=0&half_cut=0&no_chain=1&margin=0
+POST /peetouch/settings?density=3&auto_cut=1&mirror=0&half_cut=0&no_chain=1&margin=0
 ```
 
-Sets mode, advanced mode, density and margin. Omitted groups are not sent and previously stored values are kept. Stored settings are cached in the driver and reapplied after initialization on every `/ptouch/print` unless overridden by print query parameters. When any flag from the mode (`auto_cut`, `mirror`) or advanced mode group is given, the whole command byte is composed from those flags with unspecified flags in that group set to 0.
+Sets mode, advanced mode, density and margin. Omitted groups are not sent and previously stored values are kept. Stored settings are cached in the driver and reapplied after initialization on every `/peetouch/print` unless overridden by print query parameters. When any flag from the mode (`auto_cut`, `mirror`) or advanced mode group is given, the whole command byte is composed from those flags with unspecified flags in that group set to 0.
 
 ### Direct actions
 
-- `POST /ptouch/init` — `ESC @` initialize
-- `POST /ptouch/feed` — `0x0C` print and advance without cut
-- `POST /ptouch/cut` — `0x1A` print and cut/eject
-- `POST /ptouch/lf` — `Z` zero/blank raster line
-- `POST /ptouch/raw` — send arbitrary P-touch commands (`Content-Type: application/octet-stream` or `application/x-ptouch`), returns any bulk IN reply in the response body; this also covers commands without a dedicated endpoint such as compression mode (`M 00/02`), print information (`ESC i z`) and status notification mode
+- `POST /peetouch/init` — `ESC @` initialize
+- `POST /peetouch/feed` — `0x0C` print and advance without cut
+- `POST /peetouch/cut` — `0x1A` print and cut/eject
+- `POST /peetouch/lf` — `Z` zero/blank raster line
+- `POST /peetouch/raw` — send arbitrary P-touch commands (`Content-Type: application/octet-stream` or `application/x-peetouch`), returns any bulk IN reply in the response body; this also covers commands without a dedicated endpoint such as compression mode (`M 00/02`), print information (`ESC i z`) and status notification mode

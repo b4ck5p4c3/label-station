@@ -8,7 +8,7 @@
 
 #include "esp_http_server.h"
 #include "esp_log.h"
-#include "ptouch_2430pc.h"
+#include "peetouch_2430pc.h"
 #include "xprinter_365b.h"
 
 #define HTTP_SERVER_PORT 8080
@@ -23,7 +23,7 @@ extern const char web_404_html[];
 
 static httpd_handle_t server;
 static uint8_t xprinter_buffer[64 * 1024];
-static uint8_t ptouch_buffer[64 * 1024];
+static uint8_t peetouch_buffer[64 * 1024];
 
 // ----------------------------------------- HTTP Utilities ----------------------------------------
 
@@ -275,7 +275,7 @@ static esp_err_t xprinter_tspl_handler(httpd_req_t *req)
         (ssize_t)response_length);
 }
 
-// ---------------------------------------- Ptouch handlers ----------------------------------------
+// ---------------------------------------- peetouch handlers ----------------------------------------
 
 static esp_err_t parse_print_query(const char *query, pt_print_options_t *options)
 {
@@ -451,7 +451,7 @@ static esp_err_t parse_settings_query(const char *query, pt_settings_t *settings
     return any ? ESP_OK : ESP_ERR_INVALID_ARG;
 }
 
-static esp_err_t ptouch_status_handler(httpd_req_t *req)
+static esp_err_t peetouch_status_handler(httpd_req_t *req)
 {
     pt_status_t status;
     esp_err_t err = pt_get_status(&status);
@@ -459,15 +459,15 @@ static esp_err_t ptouch_status_handler(httpd_req_t *req)
         ESP_LOGW(TAG, "pt_get_status failed: %s", esp_err_to_name(err));
         if (err == ESP_ERR_INVALID_STATE) {
             int written = snprintf(
-                (char *)ptouch_buffer,
-                sizeof(ptouch_buffer),
+                (char *)peetouch_buffer,
+                sizeof(peetouch_buffer),
                 "{\"connected\":false,\"model\":\"PT-2430PC\"}");
-            if (written < 0 || (size_t)written >= sizeof(ptouch_buffer)) {
+            if (written < 0 || (size_t)written >= sizeof(peetouch_buffer)) {
                 return send_status(req, "500 Internal Server Error");
             }
             httpd_resp_set_status(req, "503 Service Unavailable");
             httpd_resp_set_type(req, "application/json");
-            return httpd_resp_sendstr(req, (const char *)ptouch_buffer);
+            return httpd_resp_sendstr(req, (const char *)peetouch_buffer);
         }
         return send_driver_error(req, err);
     }
@@ -478,15 +478,15 @@ static esp_err_t ptouch_status_handler(httpd_req_t *req)
     }
 
     int written = snprintf(
-        (char *)ptouch_buffer,
-        sizeof(ptouch_buffer),
+        (char *)peetouch_buffer,
+        sizeof(peetouch_buffer),
         "{\"connected\":true,\"model\":\"PT-2430PC\",\"head_width_px\":%u,\"dpi\":%u,"
         "\"media_width_mm\":%u,\"printable_width_px\":%u,\"media_type\":%u,\"error\":%u,"
         "\"mode\":%u,\"density\":%u,\"media_length\":%u,\"status_type\":%u,"
         "\"phase_type\":%u,\"phase_number\":%u,\"notification_number\":%u,"
         "\"tape_color\":%u,\"text_color\":%u,\"hw_setting\":%u,\"raw\":\"%s\"}",
-        (unsigned)PTOUCH_HEAD_WIDTH_PX,
-        (unsigned)PTOUCH_DPI,
+        (unsigned)peetouch_HEAD_WIDTH_PX,
+        (unsigned)peetouch_DPI,
         (unsigned)status.media_width_mm,
         (unsigned)pt_printable_width_px(status.media_width_mm),
         (unsigned)status.media_type,
@@ -502,16 +502,16 @@ static esp_err_t ptouch_status_handler(httpd_req_t *req)
         (unsigned)status.text_color,
         (unsigned)status.hw_setting,
         raw_hex);
-    if (written < 0 || (size_t)written >= sizeof(ptouch_buffer)) {
+    if (written < 0 || (size_t)written >= sizeof(peetouch_buffer)) {
         return send_status(req, "500 Internal Server Error");
     }
 
     httpd_resp_set_status(req, HTTPD_200);
     httpd_resp_set_type(req, "application/json");
-    return httpd_resp_sendstr(req, (const char *)ptouch_buffer);
+    return httpd_resp_sendstr(req, (const char *)peetouch_buffer);
 }
 
-static esp_err_t ptouch_print_handler(httpd_req_t *req)
+static esp_err_t peetouch_print_handler(httpd_req_t *req)
 {
     char content_type[64];
     if (httpd_req_get_hdr_value_str(req, "content-type", content_type, sizeof(content_type)) != ESP_OK) {
@@ -533,7 +533,7 @@ static esp_err_t ptouch_print_handler(httpd_req_t *req)
     if (req->content_len == 0) {
         return send_status(req, "400 Bad Request");
     }
-    if (req->content_len > sizeof(ptouch_buffer)) {
+    if (req->content_len > sizeof(peetouch_buffer)) {
         return send_status(req, "413 Payload Too Large");
     }
 
@@ -546,7 +546,7 @@ static esp_err_t ptouch_print_handler(httpd_req_t *req)
     uint32_t width_value = 0;
     uint32_t height_value = 0;
     if (query_uint(query, "width", 65535, &width_value) != QUERY_VALID ||
-        query_uint(query, "height", PTOUCH_HEAD_WIDTH_PX, &height_value) != QUERY_VALID ||
+        query_uint(query, "height", peetouch_HEAD_WIDTH_PX, &height_value) != QUERY_VALID ||
         width_value == 0 || height_value == 0) {
         return send_status(req, "400 Bad Request");
     }
@@ -560,21 +560,21 @@ static esp_err_t ptouch_print_handler(httpd_req_t *req)
     size_t height_px = (size_t)height_value;
     size_t stride = (width_px + 7) / 8;
     size_t expected_length = stride * height_px;
-    if (expected_length > sizeof(ptouch_buffer)) {
+    if (expected_length > sizeof(peetouch_buffer)) {
         return send_status(req, "413 Payload Too Large");
     }
     if (req->content_len != expected_length) {
         return send_status(req, "400 Bad Request");
     }
 
-    esp_err_t recv_err = recv_request_body(req, ptouch_buffer, req->content_len);
+    esp_err_t recv_err = recv_request_body(req, peetouch_buffer, req->content_len);
     if (recv_err != ESP_OK) {
         return send_status(
             req,
             recv_err == ESP_ERR_TIMEOUT ? "408 Request Timeout" : "400 Bad Request");
     }
 
-    const uint8_t *pixels = ptouch_buffer;
+    const uint8_t *pixels = peetouch_buffer;
     err = pt_print_bitmap(pixels, width_px, height_px, stride, &options);
     if (err != ESP_OK) {
         ESP_LOGW(TAG, "pt_print_bitmap failed: %s", esp_err_to_name(err));
@@ -582,22 +582,22 @@ static esp_err_t ptouch_print_handler(httpd_req_t *req)
     }
 
     int written = snprintf(
-        (char *)ptouch_buffer,
-        sizeof(ptouch_buffer),
+        (char *)peetouch_buffer,
+        sizeof(peetouch_buffer),
         "{\"printed\":true,\"width_px\":%u,\"height_px\":%u,\"cut\":%s}",
         (unsigned)width_px,
         (unsigned)height_px,
         options.cut ? "true" : "false");
-    if (written < 0 || (size_t)written >= sizeof(ptouch_buffer)) {
+    if (written < 0 || (size_t)written >= sizeof(peetouch_buffer)) {
         return send_status(req, "500 Internal Server Error");
     }
 
     httpd_resp_set_status(req, HTTPD_200);
     httpd_resp_set_type(req, "application/json");
-    return httpd_resp_sendstr(req, (const char *)ptouch_buffer);
+    return httpd_resp_sendstr(req, (const char *)peetouch_buffer);
 }
 
-static esp_err_t ptouch_raw_handler(httpd_req_t *req)
+static esp_err_t peetouch_raw_handler(httpd_req_t *req)
 {
     char content_type[64];
     if (httpd_req_get_hdr_value_str(req, "content-type", content_type, sizeof(content_type)) != ESP_OK) {
@@ -612,7 +612,7 @@ static esp_err_t ptouch_raw_handler(httpd_req_t *req)
         content_type);
 
     if (!content_type_matches(content_type, "application/octet-stream") &&
-        !content_type_matches(content_type, "application/x-ptouch")) {
+        !content_type_matches(content_type, "application/x-peetouch")) {
         ESP_LOGW(TAG, "unsupported content-type, expected application/octet-stream");
         return send_status(req, "415 Unsupported Media Type");
     }
@@ -620,11 +620,11 @@ static esp_err_t ptouch_raw_handler(httpd_req_t *req)
     if (req->content_len == 0) {
         return send_status(req, "400 Bad Request");
     }
-    if (req->content_len > sizeof(ptouch_buffer)) {
+    if (req->content_len > sizeof(peetouch_buffer)) {
         return send_status(req, "413 Payload Too Large");
     }
 
-    esp_err_t recv_err = recv_request_body(req, ptouch_buffer, req->content_len);
+    esp_err_t recv_err = recv_request_body(req, peetouch_buffer, req->content_len);
     if (recv_err != ESP_OK) {
         return send_status(
             req,
@@ -633,10 +633,10 @@ static esp_err_t ptouch_raw_handler(httpd_req_t *req)
 
     size_t response_length = 0;
     esp_err_t send_err = pt_send(
-        ptouch_buffer,
+        peetouch_buffer,
         req->content_len,
-        ptouch_buffer,
-        sizeof(ptouch_buffer),
+        peetouch_buffer,
+        sizeof(peetouch_buffer),
         &response_length);
     if (send_err != ESP_OK) {
         ESP_LOGW(TAG, "pt_send failed: %s", esp_err_to_name(send_err));
@@ -653,11 +653,11 @@ static esp_err_t ptouch_raw_handler(httpd_req_t *req)
     httpd_resp_set_type(req, "application/octet-stream");
     return httpd_resp_send(
         req,
-        response_length > 0 ? (const char *)ptouch_buffer : NULL,
+        response_length > 0 ? (const char *)peetouch_buffer : NULL,
         (ssize_t)response_length);
 }
 
-static esp_err_t ptouch_settings_handler(httpd_req_t *req)
+static esp_err_t peetouch_settings_handler(httpd_req_t *req)
 {
     char query[256];
     esp_err_t err = get_query_string(req, query, sizeof(query));
@@ -680,7 +680,7 @@ static esp_err_t ptouch_settings_handler(httpd_req_t *req)
     return httpd_resp_send(req, NULL, 0);
 }
 
-static esp_err_t ptouch_action_handler(httpd_req_t *req, esp_err_t err)
+static esp_err_t peetouch_action_handler(httpd_req_t *req, esp_err_t err)
 {
     if (err != ESP_OK) {
         ESP_LOGW(TAG, "%s action failed: %s", req->uri, esp_err_to_name(err));
@@ -690,24 +690,24 @@ static esp_err_t ptouch_action_handler(httpd_req_t *req, esp_err_t err)
     return httpd_resp_send(req, NULL, 0);
 }
 
-static esp_err_t ptouch_init_handler(httpd_req_t *req)
+static esp_err_t peetouch_init_handler(httpd_req_t *req)
 {
-    return ptouch_action_handler(req, pt_initialize());
+    return peetouch_action_handler(req, pt_initialize());
 }
 
-static esp_err_t ptouch_feed_handler(httpd_req_t *req)
+static esp_err_t peetouch_feed_handler(httpd_req_t *req)
 {
-    return ptouch_action_handler(req, pt_feed());
+    return peetouch_action_handler(req, pt_feed());
 }
 
-static esp_err_t ptouch_cut_handler(httpd_req_t *req)
+static esp_err_t peetouch_cut_handler(httpd_req_t *req)
 {
-    return ptouch_action_handler(req, pt_cut());
+    return peetouch_action_handler(req, pt_cut());
 }
 
-static esp_err_t ptouch_lf_handler(httpd_req_t *req)
+static esp_err_t peetouch_lf_handler(httpd_req_t *req)
 {
-    return ptouch_action_handler(req, pt_lf());
+    return peetouch_action_handler(req, pt_lf());
 }
 
 // ---------------------------------------- Other handlers -----------------------------------------
@@ -774,51 +774,51 @@ esp_err_t http_server_start(void)
             .user_ctx = NULL,
         },
         {
-            .uri = "/ptouch/status",
+            .uri = "/peetouch/status",
             .method = HTTP_GET,
-            .handler = ptouch_status_handler,
+            .handler = peetouch_status_handler,
             .user_ctx = NULL,
         },
         {
-            .uri = "/ptouch/print",
+            .uri = "/peetouch/print",
             .method = HTTP_POST,
-            .handler = ptouch_print_handler,
+            .handler = peetouch_print_handler,
             .user_ctx = NULL,
         },
         {
-            .uri = "/ptouch/raw",
+            .uri = "/peetouch/raw",
             .method = HTTP_POST,
-            .handler = ptouch_raw_handler,
+            .handler = peetouch_raw_handler,
             .user_ctx = NULL,
         },
         {
-            .uri = "/ptouch/settings",
+            .uri = "/peetouch/settings",
             .method = HTTP_POST,
-            .handler = ptouch_settings_handler,
+            .handler = peetouch_settings_handler,
             .user_ctx = NULL,
         },
         {
-            .uri = "/ptouch/init",
+            .uri = "/peetouch/init",
             .method = HTTP_POST,
-            .handler = ptouch_init_handler,
+            .handler = peetouch_init_handler,
             .user_ctx = NULL,
         },
         {
-            .uri = "/ptouch/feed",
+            .uri = "/peetouch/feed",
             .method = HTTP_POST,
-            .handler = ptouch_feed_handler,
+            .handler = peetouch_feed_handler,
             .user_ctx = NULL,
         },
         {
-            .uri = "/ptouch/cut",
+            .uri = "/peetouch/cut",
             .method = HTTP_POST,
-            .handler = ptouch_cut_handler,
+            .handler = peetouch_cut_handler,
             .user_ctx = NULL,
         },
         {
-            .uri = "/ptouch/lf",
+            .uri = "/peetouch/lf",
             .method = HTTP_POST,
-            .handler = ptouch_lf_handler,
+            .handler = peetouch_lf_handler,
             .user_ctx = NULL,
         },
     };

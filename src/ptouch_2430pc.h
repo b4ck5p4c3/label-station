@@ -6,9 +6,9 @@
 
 #include "esp_err.h"
 
-#define PTOUCH_HEAD_WIDTH_PX 128
-#define PTOUCH_HEAD_WIDTH_BYTES (PTOUCH_HEAD_WIDTH_PX / 8)
-#define PTOUCH_DPI 180
+#define peetouch_HEAD_WIDTH_PX 128
+#define peetouch_HEAD_WIDTH_BYTES (peetouch_HEAD_WIDTH_PX / 8)
+#define peetouch_DPI 180
 
 typedef struct {
     uint16_t error;
