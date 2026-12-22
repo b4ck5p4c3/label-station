@@ -17,6 +17,10 @@
 
 static const char *TAG = "http_server";
 
+extern const char web_index_html[];
+extern const char web_openapi_yaml[];
+extern const char web_404_html[];
+
 static httpd_handle_t server;
 static uint8_t xprinter_buffer[64 * 1024];
 static uint8_t ptouch_buffer[64 * 1024];
@@ -285,6 +289,7 @@ static esp_err_t parse_print_query(const char *query, pt_print_options_t *option
     if (err != ESP_OK) {
         return err;
     }
+
     options->has_mode = changed;
     options->auto_cut = options->cut;
 
@@ -707,37 +712,25 @@ static esp_err_t ptouch_lf_handler(httpd_req_t *req)
 
 // ---------------------------------------- Other handlers -----------------------------------------
 
+static esp_err_t root_get_handler(httpd_req_t *req)
+{
+    httpd_resp_set_type(req, "text/html");
+    return httpd_resp_send(req, web_index_html, HTTPD_RESP_USE_STRLEN);
+}
+
+static esp_err_t openapi_get_handler(httpd_req_t *req)
+{
+    httpd_resp_set_type(req, "application/yaml");
+    return httpd_resp_send(req, web_openapi_yaml, HTTPD_RESP_USE_STRLEN);
+}
+
 static esp_err_t not_found_handler(httpd_req_t *req, httpd_err_code_t error)
 {
     (void)error;
 
-    const char *body =
-        "<!DOCTYPE html>"
-        "<html>"
-        "<head>"
-        "<meta charset=\"utf-8\">"
-        "<meta name=\"color-scheme\" content=\"light dark\">"
-        "<title>404 Not Found</title>"
-        "<style>"
-        "body{font-family:sans-serif;margin:2rem;background:#fff;color:#000}"
-        "a{color:inherit}"
-        "@media (prefers-color-scheme:dark){"
-        "body{background:#000;color:#fff}"
-        "}"
-        "</style>"
-        "</head>"
-        "<body>"
-        "<h1>🖨️</h1>"
-        "<p>Oops, there is nothing here.</p>"
-        "<p><a href=\"https://github.com/b4ck5p4c3/label-station\">GitHub</a></p>"
-        "<p><a href=\"/\">Swagger</a></p>"
-        "</body>"
-        "</html>";
-
     httpd_resp_set_status(req, "404 Not Found");
     httpd_resp_set_type(req, "text/html");
-    httpd_resp_send(req, body, HTTPD_RESP_USE_STRLEN);
-    return ESP_FAIL;
+    return httpd_resp_send(req, web_404_html, HTTPD_RESP_USE_STRLEN);
 }
 
 // ----------------------------------------- Server setup ------------------------------------------
@@ -762,6 +755,18 @@ esp_err_t http_server_start(void)
     }
 
     const httpd_uri_t routes[] = {
+        {
+            .uri = "/",
+            .method = HTTP_GET,
+            .handler = root_get_handler,
+            .user_ctx = NULL,
+        },
+        {
+            .uri = "/openapi.yaml",
+            .method = HTTP_GET,
+            .handler = openapi_get_handler,
+            .user_ctx = NULL,
+        },
         {
             .uri = "/xprinter/print",
             .method = HTTP_POST,

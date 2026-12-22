@@ -1,0 +1,412 @@
+openapi: 3.0.3
+
+info:
+  title: LabelStation API
+  version: 1.0.0
+  description: HTTP bridge to Xprinter XP-365B and Brother PT-2430PC printers.
+
+servers:
+  - url: /
+
+tags:
+  - name: xprinter
+    description: Xprinter XP-365B TSPL printer
+  - name: ptouch
+    description: Brother PT-2430PC label printer
+
+paths:
+  /xprinter/print:
+    post:
+      tags: [xprinter]
+      summary: Send TSPL commands to the printer
+      operationId: printTspl
+      requestBody:
+        required: true
+        content:
+          application/tspl:
+            schema:
+              type: string
+              format: binary
+            example: |
+              SIZE 50 mm,30 mm
+              GAP 2 mm,0
+              CLS
+              TEXT 10,10,"3",0,1,1,"HELLO"
+              PRINT 1,1
+      responses:
+        '200':
+          description: Commands forwarded; printer response is returned in the body (may be empty).
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+        '400':
+          description: Empty request or invalid request body.
+        '408':
+          description: Request body receive timeout.
+        '413':
+          description: Request body exceeds the 64 KB buffer.
+        '415':
+          description: Content-Type is not application/tspl.
+        '502':
+          description: Printer transfer failed.
+        '503':
+          description: Printer is not connected.
+        '504':
+          description: Printer is busy or timed out.
+
+  /ptouch/status:
+    get:
+      tags: [ptouch]
+      summary: Get PT-2430PC status
+      operationId: ptouchStatus
+      responses:
+        '200':
+          description: Printer status.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PtouchStatus'
+        '400':
+          description: Invalid query parameters.
+        '500':
+          description: Failed to encode the status response.
+        '502':
+          description: Printer transfer failed.
+        '503':
+          description: Printer is not connected.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  connected:
+                    type: boolean
+                    example: false
+                  model:
+                    type: string
+                    example: PT-2430PC
+        '504':
+          description: Printer is busy or timed out.
+
+  /ptouch/print:
+    post:
+      tags: [ptouch]
+      summary: Print a raw 1-bit bitmap
+      operationId: ptouchPrint
+      parameters:
+        - $ref: '#/components/parameters/width'
+        - $ref: '#/components/parameters/height'
+        - $ref: '#/components/parameters/cut'
+        - $ref: '#/components/parameters/autoCut'
+        - $ref: '#/components/parameters/mirror'
+        - $ref: '#/components/parameters/draft'
+        - $ref: '#/components/parameters/halfCut'
+        - $ref: '#/components/parameters/noChain'
+        - $ref: '#/components/parameters/specialTape'
+        - $ref: '#/components/parameters/highRes'
+        - $ref: '#/components/parameters/noClearing'
+        - $ref: '#/components/parameters/density'
+        - $ref: '#/components/parameters/margin'
+      requestBody:
+        required: true
+        description: height rows of ceil(width/8) bytes, MSB-first, 1 = ink, 0 = background; width along tape, height across tape.
+        content:
+          application/octet-stream:
+            schema:
+              type: string
+              format: binary
+      responses:
+        '200':
+          description: Bitmap printed.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  printed:
+                    type: boolean
+                    example: true
+                  width_px:
+                    type: integer
+                  height_px:
+                    type: integer
+                  cut:
+                    type: boolean
+        '400':
+          description: Invalid bitmap length or query parameters.
+        '408':
+          description: Request body receive timeout.
+        '413':
+          description: Request body exceeds the 64 KB buffer.
+        '414':
+          description: URI is too long.
+        '415':
+          description: Content-Type is not application/octet-stream.
+        '502':
+          description: Printer transfer failed.
+        '503':
+          description: Printer is not connected.
+        '504':
+          description: Printer is busy or timed out.
+
+  /ptouch/raw:
+    post:
+      tags: [ptouch]
+      summary: Send raw bytes to the printer
+      operationId: ptouchRaw
+      requestBody:
+        required: true
+        content:
+          application/octet-stream:
+            schema:
+              type: string
+              format: binary
+          application/x-ptouch:
+            schema:
+              type: string
+              format: binary
+      responses:
+        '200':
+          description: Bytes forwarded; printer response is returned in the body (may be empty).
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+        '400':
+          description: Empty request or invalid request body.
+        '408':
+          description: Request body receive timeout.
+        '413':
+          description: Request body exceeds the 64 KB buffer.
+        '415':
+          description: Unsupported Content-Type.
+        '502':
+          description: Printer transfer failed.
+        '503':
+          description: Printer is not connected.
+        '504':
+          description: Printer is busy or timed out.
+
+  /ptouch/settings:
+    post:
+      tags: [ptouch]
+      summary: Apply printer settings
+      operationId: ptouchSettings
+      parameters:
+        - $ref: '#/components/parameters/autoCut'
+        - $ref: '#/components/parameters/mirror'
+        - $ref: '#/components/parameters/draft'
+        - $ref: '#/components/parameters/halfCut'
+        - $ref: '#/components/parameters/noChain'
+        - $ref: '#/components/parameters/specialTape'
+        - $ref: '#/components/parameters/highRes'
+        - $ref: '#/components/parameters/noClearing'
+        - $ref: '#/components/parameters/density'
+        - $ref: '#/components/parameters/margin'
+      responses:
+        '200':
+          description: Settings applied.
+        '400':
+          description: No settings supplied or invalid query parameters.
+        '414':
+          description: URI is too long.
+        '502':
+          description: Printer transfer failed.
+        '503':
+          description: Printer is not connected.
+        '504':
+          description: Printer is busy or timed out.
+
+  /ptouch/init:
+    post:
+      tags: [ptouch]
+      summary: Initialize printer
+      operationId: ptouchInit
+      responses:
+        '200':
+          description: Printer initialized.
+        '502':
+          description: Printer transfer failed.
+        '503':
+          description: Printer is not connected.
+        '504':
+          description: Printer is busy or timed out.
+
+  /ptouch/feed:
+    post:
+      tags: [ptouch]
+      summary: Feed one blank line
+      operationId: ptouchFeed
+      responses:
+        '200':
+          description: Paper fed.
+        '502':
+          description: Printer transfer failed.
+        '503':
+          description: Printer is not connected.
+        '504':
+          description: Printer is busy or timed out.
+
+  /ptouch/cut:
+    post:
+      tags: [ptouch]
+      summary: Cut the tape
+      operationId: ptouchCut
+      responses:
+        '200':
+          description: Tape cut.
+        '502':
+          description: Printer transfer failed.
+        '503':
+          description: Printer is not connected.
+        '504':
+          description: Printer is busy or timed out.
+
+  /ptouch/lf:
+    post:
+      tags: [ptouch]
+      summary: Send line feed
+      operationId: ptouchLf
+      responses:
+        '200':
+          description: Line feed sent.
+        '502':
+          description: Printer transfer failed.
+        '503':
+          description: Printer is not connected.
+        '504':
+          description: Printer is busy or timed out.
+
+components:
+  parameters:
+    width:
+      name: width
+      in: query
+      required: true
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 65535
+    height:
+      name: height
+      in: query
+      required: true
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 128
+    cut:
+      name: cut
+      in: query
+      schema:
+        type: boolean
+        default: true
+    autoCut:
+      name: auto_cut
+      in: query
+      schema:
+        type: boolean
+        default: true
+    mirror:
+      name: mirror
+      in: query
+      schema:
+        type: boolean
+        default: false
+    draft:
+      name: draft
+      in: query
+      schema:
+        type: boolean
+        default: false
+    halfCut:
+      name: half_cut
+      in: query
+      schema:
+        type: boolean
+        default: false
+    noChain:
+      name: no_chain
+      in: query
+      schema:
+        type: boolean
+        default: true
+    specialTape:
+      name: special_tape
+      in: query
+      schema:
+        type: boolean
+        default: false
+    highRes:
+      name: high_res
+      in: query
+      schema:
+        type: boolean
+        default: false
+    noClearing:
+      name: no_clearing
+      in: query
+      schema:
+        type: boolean
+        default: false
+    density:
+      name: density
+      in: query
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 5
+    margin:
+      name: margin
+      in: query
+      schema:
+        type: integer
+        minimum: 0
+        maximum: 65535
+  schemas:
+    PtouchStatus:
+      type: object
+      properties:
+        connected:
+          type: boolean
+          example: true
+        model:
+          type: string
+          example: PT-2430PC
+        head_width_px:
+          type: integer
+        dpi:
+          type: integer
+        media_width_mm:
+          type: integer
+        printable_width_px:
+          type: integer
+        media_type:
+          type: integer
+        error:
+          type: integer
+        mode:
+          type: integer
+        density:
+          type: integer
+        media_length:
+          type: integer
+        status_type:
+          type: integer
+        phase_type:
+          type: integer
+        phase_number:
+          type: integer
+        notification_number:
+          type: integer
+        tape_color:
+          type: integer
+        text_color:
+          type: integer
+        hw_setting:
+          type: integer
+        raw:
+          type: string

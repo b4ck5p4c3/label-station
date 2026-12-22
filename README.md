@@ -23,11 +23,13 @@ pio device monitor
 
 Logs are available over the DevKitC UART USB port at 115200 baud. The native USB OTG port is used as a USB Host for the printer.
 
+Web assets in `assets/` (Swagger UI, OpenAPI spec and 404 page) are embedded into the firmware; `scripts/gen_assets.py` regenerates `src/web_assets.c` automatically during `pio run`.
+
 ## Configuration
 
 Hardware settings and Wi-Fi credentials are in `src/hardware.h`.
 
-The HTTP server starts on port `8080` independently of the printer. The endpoint is:
+The HTTP server starts on port `8080` independently of the printer. Swagger UI is available at `http://<esp-ip>:8080/` and the OpenAPI spec at `http://<esp-ip>:8080/openapi.yaml`. The Xprinter endpoint is:
 
 ```text
 POST /xprinter/print

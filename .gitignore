@@ -14,3 +14,6 @@ build/
 sdkconfig
 sdkconfig.old
 managed_components/
+
+# Generated
+src/web_assets.c
