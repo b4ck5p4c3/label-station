@@ -15,8 +15,6 @@ typedef struct {
     uint8_t media_width_mm;
     uint8_t media_type;
     uint8_t mode;
-    uint8_t density;
-    uint8_t media_length;
     uint8_t status_type;
     uint8_t phase_type;
     uint16_t phase_number;
@@ -24,7 +22,6 @@ typedef struct {
     uint8_t tape_color;
     uint8_t text_color;
     uint32_t hw_setting;
-    uint8_t raw[32];
 } pt_status_t;
 
 typedef struct {
@@ -49,9 +46,15 @@ typedef struct {
     bool has_density;
     uint8_t density;
     bool has_mode;
-    uint8_t mode;
+    bool auto_cut;
+    bool mirror;
     bool has_advanced;
-    uint8_t advanced;
+    bool draft;
+    bool half_cut;
+    bool no_chain;
+    bool special_tape;
+    bool high_res;
+    bool no_clearing;
     bool has_margin;
     uint16_t margin;
 } pt_settings_t;

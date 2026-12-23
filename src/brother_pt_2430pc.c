@@ -160,6 +160,18 @@ static esp_err_t pt_set_advanced_locked(uint8_t advanced)
     return pt_write_locked(cmd, sizeof(cmd));
 }
 
+static uint8_t pt_pack_mode(bool auto_cut, bool mirror)
+{
+    return (auto_cut ? 0x40 : 0) | (mirror ? 0x80 : 0);
+}
+
+static uint8_t pt_pack_advanced(
+    bool draft, bool half_cut, bool no_chain, bool special_tape, bool high_res, bool no_clearing)
+{
+    return (draft ? 0x01 : 0) | (half_cut ? 0x04 : 0) | (no_chain ? 0x08 : 0) |
+        (special_tape ? 0x10 : 0) | (high_res ? 0x40 : 0) | (no_clearing ? 0x80 : 0);
+}
+
 static esp_err_t pt_set_margin_locked(uint16_t dots)
 {
     const uint8_t cmd[] = {
@@ -293,13 +305,10 @@ esp_err_t pt_stream_read(uint8_t *buffer, size_t capacity, uint32_t timeout_ms, 
 static void parse_status(const uint8_t raw[PT_STATUS_LENGTH], pt_status_t *status)
 {
     memset(status, 0, sizeof(*status));
-    memcpy(status->raw, raw, PT_STATUS_LENGTH);
     status->error = (uint16_t)raw[8] | ((uint16_t)raw[9] << 8);
     status->media_width_mm = raw[10];
     status->media_type = raw[11];
     status->mode = raw[15];
-    status->density = raw[16];
-    status->media_length = raw[17];
     status->status_type = raw[18];
     status->phase_type = raw[19];
     status->phase_number = (uint16_t)raw[20] | ((uint16_t)raw[21] << 8);
@@ -438,21 +447,32 @@ esp_err_t pt_apply_settings(const pt_settings_t *settings)
     }
 
     if (settings->has_mode) {
-        err = pt_set_mode_locked(settings->mode);
+        err = pt_set_mode_locked(pt_pack_mode(settings->auto_cut, settings->mirror));
         if (err != ESP_OK) {
             goto out;
         }
         pt.settings.has_mode = true;
-        pt.settings.mode = settings->mode;
+        pt.settings.auto_cut = settings->auto_cut;
+        pt.settings.mirror = settings->mirror;
     }
 
     if (settings->has_advanced) {
-        err = pt_set_advanced_locked(settings->advanced);
+        err = pt_set_advanced_locked(pt_pack_advanced(settings->draft,
+                                                      settings->half_cut,
+                                                      settings->no_chain,
+                                                      settings->special_tape,
+                                                      settings->high_res,
+                                                      settings->no_clearing));
         if (err != ESP_OK) {
             goto out;
         }
         pt.settings.has_advanced = true;
-        pt.settings.advanced = settings->advanced;
+        pt.settings.draft = settings->draft;
+        pt.settings.half_cut = settings->half_cut;
+        pt.settings.no_chain = settings->no_chain;
+        pt.settings.special_tape = settings->special_tape;
+        pt.settings.high_res = settings->high_res;
+        pt.settings.no_clearing = settings->no_clearing;
     }
 
     if (settings->has_margin) {
@@ -519,13 +539,18 @@ static esp_err_t pt_configure_print_locked(const pt_print_options_t *options, si
         }
     }
     if (pt.settings.has_mode) {
-        err = pt_set_mode_locked(pt.settings.mode);
+        err = pt_set_mode_locked(pt_pack_mode(pt.settings.auto_cut, pt.settings.mirror));
         if (err != ESP_OK) {
             return err;
         }
     }
     if (pt.settings.has_advanced) {
-        err = pt_set_advanced_locked(pt.settings.advanced);
+        err = pt_set_advanced_locked(pt_pack_advanced(pt.settings.draft,
+                                                      pt.settings.half_cut,
+                                                      pt.settings.no_chain,
+                                                      pt.settings.special_tape,
+                                                      pt.settings.high_res,
+                                                      pt.settings.no_clearing));
         if (err != ESP_OK) {
             return err;
         }
@@ -533,43 +558,22 @@ static esp_err_t pt_configure_print_locked(const pt_print_options_t *options, si
 
     bool auto_cut;
     if (options->has_mode || !pt.settings.has_mode) {
-        uint8_t mode = 0;
-        if (options->auto_cut) {
-            mode |= 0x40;
-        }
-        if (options->mirror) {
-            mode |= 0x80;
-        }
-        err = pt_set_mode_locked(mode);
+        err = pt_set_mode_locked(pt_pack_mode(options->auto_cut, options->mirror));
         if (err != ESP_OK) {
             return err;
         }
         auto_cut = options->auto_cut;
     } else {
-        auto_cut = (pt.settings.mode & 0x40) != 0;
+        auto_cut = pt.settings.auto_cut;
     }
 
     if (options->has_advanced || !pt.settings.has_advanced) {
-        uint8_t advanced = 0;
-        if (options->draft) {
-            advanced |= 0x01;
-        }
-        if (options->half_cut) {
-            advanced |= 0x04;
-        }
-        if (options->no_chain) {
-            advanced |= 0x08;
-        }
-        if (options->special_tape) {
-            advanced |= 0x10;
-        }
-        if (options->high_res) {
-            advanced |= 0x40;
-        }
-        if (options->no_clearing) {
-            advanced |= 0x80;
-        }
-        err = pt_set_advanced_locked(advanced);
+        err = pt_set_advanced_locked(pt_pack_advanced(options->draft,
+                                                      options->half_cut,
+                                                      options->no_chain,
+                                                      options->special_tape,
+                                                      options->high_res,
+                                                      options->no_clearing));
         if (err != ESP_OK) {
             return err;
         }

@@ -224,6 +224,7 @@ paths:
     post:
       tags: [peetouch]
       summary: Initialize printer
+      description: Normally you should not call this manually; it exists for debugging only.
       operationId: peetouchInit
       responses:
         '200':
@@ -397,15 +398,6 @@ components:
         mode:
           type: integer
           example: 0
-          description: Not populated by PT-2430PC; always 0 in its status reply.
-        density:
-          type: integer
-          example: 0
-          description: Not populated by PT-2430PC; always 0 in its status reply.
-        media_length:
-          type: integer
-          example: 0
-          description: Not populated by PT-2430PC; always 0 in its status reply.
         status_type:
           type: integer
           example: 0
@@ -420,20 +412,12 @@ components:
         notification_number:
           type: integer
           example: 0
-          description: Not populated by PT-2430PC; always 0 in its status reply.
         tape_color:
           type: integer
           example: 0
-          description: Not populated by PT-2430PC; always 0 in its status reply.
         text_color:
           type: integer
           example: 0
-          description: Not populated by PT-2430PC; always 0 in its status reply.
         hw_setting:
           type: integer
           example: 0
-          description: Not populated by PT-2430PC; always 0 in its status reply.
-        raw:
-          type: string
-          description: Raw 32-byte status packet as hex.
-          example: 802042305a300000000012010000000000000000000000000000000000000000

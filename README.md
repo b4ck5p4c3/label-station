@@ -81,7 +81,7 @@ printf 'SELFTEST\r\n' | curl -i -X POST --data-binary @- \
 
 ### Brother PT-2430PC
 
-Request the printer status — it will return information about the printer (tape width, media type, errors, and status/phase fields):
+Request the printer status — it will return information about the printer (tape width, media type, errors, mode, colors, and status/phase fields):
 
 ```bash
 curl -i http://<esp-ip>/peetouch/status

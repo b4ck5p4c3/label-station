@@ -351,11 +351,7 @@ static esp_err_t parse_settings_query(const char *query, pt_settings_t *settings
 
     bool changed = false;
     bool any = false;
-    esp_err_t err = ESP_OK;
-
-    bool auto_cut = false;
-    bool mirror = false;
-    err = apply_bool_param(query, "auto_cut", &auto_cut, &changed);
+    esp_err_t err = apply_bool_param(query, "auto_cut", &settings->auto_cut, &changed);
     if (err != ESP_OK) {
         return err;
     }
@@ -364,7 +360,7 @@ static esp_err_t parse_settings_query(const char *query, pt_settings_t *settings
         settings->has_mode = true;
     }
     changed = false;
-    err = apply_bool_param(query, "mirror", &mirror, &changed);
+    err = apply_bool_param(query, "mirror", &settings->mirror, &changed);
     if (err != ESP_OK) {
         return err;
     }
@@ -372,14 +368,7 @@ static esp_err_t parse_settings_query(const char *query, pt_settings_t *settings
         any = true;
         settings->has_mode = true;
     }
-    settings->mode = (auto_cut ? 0x40 : 0) | (mirror ? 0x80 : 0);
 
-    bool draft = false;
-    bool half_cut = false;
-    bool no_chain = false;
-    bool special_tape = false;
-    bool high_res = false;
-    bool no_clearing = false;
     const char *advanced_names[] = {
         "draft",
         "half_cut",
@@ -389,12 +378,12 @@ static esp_err_t parse_settings_query(const char *query, pt_settings_t *settings
         "no_clearing",
     };
     bool *advanced_values[] = {
-        &draft,
-        &half_cut,
-        &no_chain,
-        &special_tape,
-        &high_res,
-        &no_clearing,
+        &settings->draft,
+        &settings->half_cut,
+        &settings->no_chain,
+        &settings->special_tape,
+        &settings->high_res,
+        &settings->no_clearing,
     };
     for (size_t i = 0; i < sizeof(advanced_names) / sizeof(advanced_names[0]); i++) {
         changed = false;
@@ -407,8 +396,6 @@ static esp_err_t parse_settings_query(const char *query, pt_settings_t *settings
             settings->has_advanced = true;
         }
     }
-    settings->advanced = (draft ? 0x01 : 0) | (half_cut ? 0x04 : 0) | (no_chain ? 0x08 : 0) |
-        (special_tape ? 0x10 : 0) | (high_res ? 0x40 : 0) | (no_clearing ? 0x80 : 0);
 
     uint32_t value = 0;
     changed = false;
@@ -457,35 +444,27 @@ static esp_err_t peetouch_send_disconnected(httpd_req_t *req)
 
 static esp_err_t peetouch_send_status(httpd_req_t *req, const pt_status_t *status)
 {
-    char raw_hex[sizeof(status->raw) * 2 + 1];
-    for (size_t i = 0; i < sizeof(status->raw); i++) {
-        snprintf(raw_hex + i * 2, 3, "%02x", status->raw[i]);
-    }
-
-    (void)snprintf((char *)peetouch_buffer,
-                   sizeof(peetouch_buffer),
-                   "{\"connected\":true,\"model\":\"PT-2430PC\",\"head_width_px\":%u,\"dpi\":%u,"
-                   "\"media_width_mm\":%u,\"printable_width_px\":%u,\"media_type\":%u,\"error\":%u,"
-                   "\"mode\":%u,\"density\":%u,\"media_length\":%u,\"status_type\":%u,"
-                   "\"phase_type\":%u,\"phase_number\":%u,\"notification_number\":%u,"
-                   "\"tape_color\":%u,\"text_color\":%u,\"hw_setting\":%u,\"raw\":\"%s\"}",
-                   (unsigned)PT_HEAD_WIDTH_PX,
-                   (unsigned)PT_DPI,
-                   (unsigned)status->media_width_mm,
-                   (unsigned)pt_printable_width_px(status->media_width_mm),
-                   (unsigned)status->media_type,
-                   (unsigned)status->error,
-                   (unsigned)status->mode,
-                   (unsigned)status->density,
-                   (unsigned)status->media_length,
-                   (unsigned)status->status_type,
-                   (unsigned)status->phase_type,
-                   (unsigned)status->phase_number,
-                   (unsigned)status->notification_number,
-                   (unsigned)status->tape_color,
-                   (unsigned)status->text_color,
-                   (unsigned)status->hw_setting,
-                   raw_hex);
+    (void)snprintf(
+        (char *)peetouch_buffer,
+        sizeof(peetouch_buffer),
+        "{\"connected\":true,\"model\":\"PT-2430PC\",\"head_width_px\":%u,\"dpi\":%u,"
+        "\"media_width_mm\":%u,\"printable_width_px\":%u,\"media_type\":%u,\"error\":%u,"
+        "\"mode\":%u,\"status_type\":%u,\"phase_type\":%u,\"phase_number\":%u,"
+        "\"notification_number\":%u,\"tape_color\":%u,\"text_color\":%u,\"hw_setting\":%u}",
+        (unsigned)PT_HEAD_WIDTH_PX,
+        (unsigned)PT_DPI,
+        (unsigned)status->media_width_mm,
+        (unsigned)pt_printable_width_px(status->media_width_mm),
+        (unsigned)status->media_type,
+        (unsigned)status->error,
+        (unsigned)status->mode,
+        (unsigned)status->status_type,
+        (unsigned)status->phase_type,
+        (unsigned)status->phase_number,
+        (unsigned)status->notification_number,
+        (unsigned)status->tape_color,
+        (unsigned)status->text_color,
+        (unsigned)status->hw_setting);
 
     return send_peetouch_json(req, HTTPD_200);
 }
