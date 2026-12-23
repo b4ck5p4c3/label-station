@@ -72,6 +72,10 @@ static void wifi_event_handler(void *arg, esp_event_base_t base, int32_t id, voi
     (void)arg;
 
     if (base == WIFI_EVENT && id == WIFI_EVENT_STA_START) {
+        esp_err_t err = esp_wifi_set_ps(WIFI_PS_NONE);
+        if (err != ESP_OK) {
+            ESP_LOGW(TAG, "set power save failed: %s", esp_err_to_name(err));
+        }
         xEventGroupSetBits(s_wifi_event_group, WIFI_STARTED_BIT);
     } else if (base == WIFI_EVENT && id == WIFI_EVENT_STA_DISCONNECTED) {
         xEventGroupClearBits(s_wifi_event_group, WIFI_UP_BIT);
@@ -279,10 +283,19 @@ esp_err_t wifi_connect(void)
     wifi_config_t wifi_config = {0};
     memcpy(wifi_config.sta.ssid, WIFI_SSID, strlen(WIFI_SSID));
     memcpy(wifi_config.sta.password, WIFI_PASSWORD, strlen(WIFI_PASSWORD));
-    wifi_config.sta.threshold.authmode = WIFI_AUTH_OPEN;
+    wifi_config.sta.threshold.authmode = WIFI_AUTH_WPA2_PSK;
+    wifi_config.sta.threshold.rssi = -127;
+    wifi_config.sta.scan_method = WIFI_ALL_CHANNEL_SCAN;
+    wifi_config.sta.sort_method = WIFI_CONNECT_AP_BY_SIGNAL;
+    wifi_config.sta.listen_interval = 0;
+    wifi_config.sta.pmf_cfg.capable = true;
+    wifi_config.sta.pmf_cfg.required = false;
     if (bssid_set) {
         memcpy(wifi_config.sta.bssid, bssid_bytes, sizeof(wifi_config.sta.bssid));
         wifi_config.sta.bssid_set = true;
+    } else {
+        wifi_config.sta.rm_enabled = 1;
+        wifi_config.sta.btm_enabled = 1;
     }
 
     esp_err_t err = esp_wifi_set_config(WIFI_IF_STA, &wifi_config);
