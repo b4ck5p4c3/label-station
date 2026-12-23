@@ -1,7 +1,6 @@
 #include "brother_http_server.h"
 #include "brother_pt_2430pc.h"
 #include "error.h"
-#include "hardware.h"
 #include "http_server.h"
 #include "led.h"
 #include "mdns_service.h"

@@ -1,7 +1,6 @@
 #include "wifi.h"
 
 #include "error.h"
-#include "hardware.h"
 #include "led.h"
 #include "wifi_credentials.h"
 
@@ -21,6 +20,10 @@
 #ifndef WIFI_BSSID
 #define WIFI_BSSID ""
 #endif
+
+#define WIFI_CONNECT_TIMEOUT_MS 5000
+#define WIFI_CONNECT_ATTEMPT_TIMEOUT_MS 8000
+#define WIFI_RETRY_DELAY_MS 2000
 
 #define WIFI_STARTED_BIT BIT0
 #define WIFI_UP_BIT BIT1

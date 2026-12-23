@@ -1,7 +1,5 @@
 #include "usb_bulk.h"
 
-#include "hardware.h"
-
 #include <string.h>
 
 #include <esp_log.h>

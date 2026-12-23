@@ -1,6 +1,5 @@
 #include "brother_pt_2430pc.h"
 
-#include "hardware.h"
 #include "usb.h"
 #include "usb_bulk.h"
 

@@ -9,6 +9,9 @@
 #include <freertos/semphr.h>
 #include <usb/usb_host.h>
 
+#define USB_CHUNK_SIZE 4096
+#define USB_TIMEOUT_MS 5000
+
 typedef struct {
     usb_host_client_handle_t client;
     usb_device_handle_t device;

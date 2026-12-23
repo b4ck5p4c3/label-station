@@ -1,6 +1,5 @@
 #include "xprinter_365b.h"
 
-#include "hardware.h"
 #include "usb.h"
 #include "usb_bulk.h"
 
