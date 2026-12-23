@@ -24,6 +24,28 @@ typedef struct {
 static xp_state_t xp;
 static bool registered;
 
+esp_err_t xp_get_connected(bool *connected)
+{
+    if (connected == NULL) {
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    if (xp.lock == NULL) {
+        *connected = false;
+        return ESP_OK;
+    }
+
+    if (xSemaphoreTake(xp.lock, pdMS_TO_TICKS(USB_TIMEOUT_MS * 2)) != pdTRUE) {
+        return ESP_ERR_TIMEOUT;
+    }
+
+    *connected = usb_bulk_is_open(&xp.bulk);
+
+    xSemaphoreGive(xp.lock);
+
+    return ESP_OK;
+}
+
 esp_err_t xp_send(const uint8_t *command,
                   size_t command_length,
                   uint8_t *response,

@@ -197,6 +197,20 @@ static esp_err_t apply_uint_param(
 
 // --------------------------------------- Xprinter handlers ---------------------------------------
 
+static esp_err_t xprinter_status_handler(httpd_req_t *req)
+{
+    bool connected = false;
+    esp_err_t err = xp_get_connected(&connected);
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "xp_get_connected failed: %s", esp_err_to_name(err));
+        return send_driver_error(req, err);
+    }
+
+    httpd_resp_set_type(req, "application/json");
+    httpd_resp_set_status(req, connected ? HTTPD_200 : "503 Service Unavailable");
+    return httpd_resp_sendstr(req, connected ? "{\"connected\":true}" : "{\"connected\":false}");
+}
+
 static esp_err_t xprinter_tspl_handler(httpd_req_t *req)
 {
     char content_type[64];
@@ -436,9 +450,7 @@ static esp_err_t send_peetouch_json(httpd_req_t *req, const char *status)
 
 static esp_err_t peetouch_send_disconnected(httpd_req_t *req)
 {
-    (void)snprintf((char *)peetouch_buffer,
-                   sizeof(peetouch_buffer),
-                   "{\"connected\":false,\"model\":\"PT-2430PC\"}");
+    (void)snprintf((char *)peetouch_buffer, sizeof(peetouch_buffer), "{\"connected\":false}");
     return send_peetouch_json(req, "503 Service Unavailable");
 }
 
@@ -447,7 +459,7 @@ static esp_err_t peetouch_send_status(httpd_req_t *req, const pt_status_t *statu
     (void)snprintf(
         (char *)peetouch_buffer,
         sizeof(peetouch_buffer),
-        "{\"connected\":true,\"model\":\"PT-2430PC\",\"head_width_px\":%u,\"dpi\":%u,"
+        "{\"connected\":true,\"head_width_px\":%u,\"dpi\":%u,"
         "\"media_width_mm\":%u,\"printable_width_px\":%u,\"media_type\":%u,\"error\":%u,"
         "\"mode\":%u,\"status_type\":%u,\"phase_type\":%u,\"phase_number\":%u,"
         "\"notification_number\":%u,\"tape_color\":%u,\"text_color\":%u,\"hw_setting\":%u}",
@@ -732,6 +744,12 @@ esp_err_t http_server_start(void)
             .uri = "/openapi.yaml",
             .method = HTTP_GET,
             .handler = openapi_get_handler,
+            .user_ctx = NULL,
+        },
+        {
+            .uri = "/xprinter/status",
+            .method = HTTP_GET,
+            .handler = xprinter_status_handler,
             .user_ctx = NULL,
         },
         {

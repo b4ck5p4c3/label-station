@@ -15,6 +15,25 @@ tags:
     description: Brother PT-2430PC label printer
 
 paths:
+  /xprinter/status:
+    get:
+      tags: [xprinter]
+      summary: Check Xprinter connection status
+      operationId: xprinterStatus
+      responses:
+        '200':
+          description: Printer is connected.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/xprinterStatus'
+        '503':
+          description: Printer is not connected.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/xprinterStatus'
+
   /xprinter/print:
     post:
       tags: [xprinter]
@@ -84,9 +103,6 @@ paths:
                   connected:
                     type: boolean
                     example: false
-                  model:
-                    type: string
-                    example: PT-2430PC
         '504':
           description: Printer is busy or timed out.
 
@@ -368,15 +384,18 @@ components:
         minimum: 0
         maximum: 65535
   schemas:
+    xprinterStatus:
+      type: object
+      properties:
+        connected:
+          type: boolean
+          example: true
     peetouchStatus:
       type: object
       properties:
         connected:
           type: boolean
           example: true
-        model:
-          type: string
-          example: PT-2430PC
         head_width_px:
           type: integer
           example: 128

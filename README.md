@@ -71,6 +71,12 @@ The HTTP server runs on port `80` regardless of the connected printer. Additiona
 
 ### Xprinter XP-365B
 
+Request the connection status (returns `200` with `{"connected":true}` or `503` with `{"connected":false}`):
+
+```bash
+curl -i http://<esp-ip>/xprinter/status
+```
+
 Send the `SELFTEST\r\n` command to the printer — it should print information about itself on a label:
 
 ```bash
@@ -87,4 +93,4 @@ Request the printer status — it will return information about the printer (tap
 curl -i http://<esp-ip>/peetouch/status
 ```
 
-If the printer is not connected, the endpoint returns `503` with `{"connected":false,"model":"PT-2430PC"}`. The printer must be in USB mode `E`, not `EL` (Editor Lite).
+If the printer is not connected, the endpoint returns `503` with `{"connected":false}`. The printer must be in USB mode `E`, not `EL` (Editor Lite).
