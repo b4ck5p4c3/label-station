@@ -2,6 +2,7 @@
 
 #include "error.h"
 #include "hardware.h"
+#include "led.h"
 #include "wifi_credentials.h"
 
 #include <stdio.h>
@@ -72,6 +73,9 @@ static void wifi_event_handler(void *arg, esp_event_base_t base, int32_t id, voi
     } else if (base == WIFI_EVENT && id == WIFI_EVENT_STA_DISCONNECTED) {
         xEventGroupClearBits(s_wifi_event_group, WIFI_UP_BIT);
         xEventGroupSetBits(s_wifi_event_group, WIFI_DOWN_BIT);
+
+        led_set_status(LED_STATUS_NO_WIFI);
+
         const wifi_event_sta_disconnected_t *event = data;
         ESP_LOGW(TAG,
                  "disconnected, reason=%u (%s), rssi=%d",
@@ -81,6 +85,8 @@ static void wifi_event_handler(void *arg, esp_event_base_t base, int32_t id, voi
     } else if (base == IP_EVENT && id == IP_EVENT_STA_GOT_IP) {
         xEventGroupClearBits(s_wifi_event_group, WIFI_DOWN_BIT);
         xEventGroupSetBits(s_wifi_event_group, WIFI_UP_BIT);
+
+        led_set_status(LED_STATUS_WIFI_CONNECTED);
     }
 }
 
@@ -283,6 +289,8 @@ esp_err_t wifi_connect(void)
 
     xEventGroupClearBits(s_wifi_event_group, WIFI_UP_BIT);
     xEventGroupSetBits(s_wifi_event_group, WIFI_DOWN_BIT);
+
+    led_set_status(LED_STATUS_NO_WIFI);
 
     if (s_wifi_reconnect_task == NULL) {
         if (xTaskCreate(

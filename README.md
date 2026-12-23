@@ -39,11 +39,11 @@ make flash
 
 ## Debugging
 
-An LED on the board indicates the device status.
+The on-board LED indicates the device status:
 
-If it is off, the device is operating normally.
-
-If it blinks red in an SOS pattern, a fatal firmware error has occurred; check the logs.
+- Green: Wi-Fi is connected.
+- Pulsing blue: Wi-Fi is not connected.
+- Blinking red: a fatal firmware error has occurred; check the logs.
 
 Logs are output over the USB connector labeled **COM** (UART, 115200 baud):
 
@@ -81,7 +81,7 @@ printf 'SELFTEST\r\n' | curl -i -X POST --data-binary @- \
 
 ### Brother PT-2430PC
 
-Request the printer status — it will return information about the printer (tape width, media type, errors, mode, density, colors, and the raw status frame):
+Request the printer status — it will return information about the printer (tape width, media type, errors, and status/phase fields):
 
 ```bash
 curl -i http://<esp-ip>/peetouch/status
