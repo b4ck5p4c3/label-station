@@ -1,4 +1,5 @@
 #Requires -Version 5.1
+#Requires -RunAsAdministrator
 <#
 .SYNOPSIS
 Adds a network printer queue for the Brother PT-2430PC connected through LabelStation.
@@ -9,8 +10,9 @@ Brother installer (driver files in the default spool driver directory and the
 driver registered in Windows). Creates a Standard TCP/IP Port pointing at the
 LabelStation ESP32 and a printer queue using the installed driver.
 
-.PARAMETER PrinterIP
-IPv4 address of the LabelStation ESP32.
+.PARAMETER PrinterHost
+IPv4 address or DNS hostname of the LabelStation ESP32. Hostnames are resolved to IPv4.
+Use -PrinterIP as an alias.
 
 .PARAMETER QueueName
 Optional Windows printer queue name. Defaults to "Brother PT-2430PC" when free.
@@ -26,13 +28,17 @@ TCP port on the ESP32. Defaults to 9100.
 .\scripts\add_pt2430pc_network_printer.ps1 192.168.1.50
 
 .EXAMPLE
+.\scripts\add_pt2430pc_network_printer.ps1 labelstation.int.bksp.in
+
+.EXAMPLE
 .\scripts\add_pt2430pc_network_printer.ps1 192.168.1.50 -QueueName "Brother PT-2430PC ESP32"
 #>
 [CmdletBinding()]
 param(
     [Parameter(Mandatory = $true, Position = 0)]
     [ValidateNotNullOrEmpty()]
-    [string]$PrinterIP,
+    [Alias('PrinterIP')]
+    [string]$PrinterHost,
 
     [Parameter(Position = 1)]
     [string]$QueueName,
@@ -49,6 +55,34 @@ function Test-IsAdministrator {
     $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
     $principal = New-Object Security.Principal.WindowsPrincipal($identity)
     return $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+}
+
+function Resolve-PrinterIPv4 {
+    param(
+        [Parameter(Mandatory = $true)]
+        [ValidateNotNullOrEmpty()]
+        [string]$HostOrAddress
+    )
+
+    $parsed = $null
+    if ([System.Net.IPAddress]::TryParse($HostOrAddress, [ref]$parsed)) {
+        if ($parsed.AddressFamily -ne [System.Net.Sockets.AddressFamily]::InterNetwork) {
+            throw "Printer address must be an IPv4 address or a hostname resolving to IPv4, got '$HostOrAddress'."
+        }
+        return $parsed.ToString()
+    }
+
+    try {
+        $addresses = [System.Net.Dns]::GetHostAddresses($HostOrAddress)
+    } catch {
+        throw "Could not resolve printer host '$HostOrAddress': $($_.Exception.Message)"
+    }
+
+    $ipv4 = $addresses | Where-Object { $_.AddressFamily -eq [System.Net.Sockets.AddressFamily]::InterNetwork } | Select-Object -First 1
+    if (-not $ipv4) {
+        throw "Printer host '$HostOrAddress' did not resolve to an IPv4 address."
+    }
+    return $ipv4.ToString()
 }
 
 function Get-DefaultDriverDirectory {
@@ -92,12 +126,11 @@ if (-not (Test-IsAdministrator)) {
     throw 'Run this script from an elevated (Administrator) PowerShell window.'
 }
 
-$parsedIP = $null
-if (-not [System.Net.IPAddress]::TryParse($PrinterIP, [ref]$parsedIP) -or
-    $parsedIP.AddressFamily -ne [System.Net.Sockets.AddressFamily]::InterNetwork) {
-    throw "PrinterIP must be an IPv4 address, got '$PrinterIP'."
+$printerTarget = $PrinterHost
+$PrinterIP = Resolve-PrinterIPv4 -HostOrAddress $printerTarget
+if ($PrinterIP -ne $printerTarget) {
+    Write-Host "Resolved '$printerTarget' to $PrinterIP"
 }
-$PrinterIP = $parsedIP.ToString()
 
 $queueNameExplicit = $PSBoundParameters.ContainsKey('QueueName')
 if (-not $QueueName) {
@@ -128,8 +161,19 @@ if (-not (Test-Path -LiteralPath $brotherReg)) {
 
 $existingPort = Get-PrinterPort -Name $PortName -ErrorAction SilentlyContinue
 if ($existingPort) {
-    if ($existingPort.PrinterHostAddress -and $existingPort.PrinterHostAddress -ne $PrinterIP) {
-        throw "Port '$PortName' already exists and points to '$($existingPort.PrinterHostAddress)', not '$PrinterIP'. Use -PortName to choose another name."
+    $existingAddress = $existingPort.PrinterHostAddress
+    if ($existingAddress) {
+        $sameAddress = $existingAddress -ieq $PrinterIP -or $existingAddress -ieq $printerTarget
+        if (-not $sameAddress) {
+            try {
+                $sameAddress = (Resolve-PrinterIPv4 -HostOrAddress $existingAddress) -eq $PrinterIP
+            } catch {
+                $sameAddress = $false
+            }
+        }
+        if (-not $sameAddress) {
+            throw "Port '$PortName' already exists and points to '$existingAddress', not '$PrinterIP'. Use -PortName to choose another name."
+        }
     }
     Write-Host "Port already exists: $PortName"
 } else {
