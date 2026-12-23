@@ -20,3 +20,6 @@ src/assets.h
 
 # Wi-Fi credentials
 src/wifi_credentials.h
+
+# Some RE stuff
+re/
