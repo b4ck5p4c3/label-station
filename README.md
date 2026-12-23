@@ -31,7 +31,7 @@ Wi-Fi credentials are in `src/wifi_credentials.h`. Copy `src/wifi_credentials.ex
 
 ## API
 
-The HTTP server starts on port `8080` independently of the printer. Swagger UI is available at `http://<esp-ip>:8080/` and the OpenAPI spec at `http://<esp-ip>:8080/openapi.yaml`. The Xprinter endpoint is:
+The HTTP server starts on port `80` independently of the printer. Swagger UI is available at `http://<esp-ip>/` and the OpenAPI spec at `http://<esp-ip>/openapi.yaml`. The Xprinter endpoint is:
 
 ```text
 POST /xprinter/print
@@ -46,7 +46,7 @@ Example:
 printf 'SIZE 50 mm,30 mm\r\nGAP 2 mm,0\r\nCLS\r\nTEXT 10,10,"3",0,1,1,"HELLO"\r\nPRINT 1,1\r\n' > test.tspl
 curl -i -X POST --data-binary @test.tspl \
   -H "Content-Type: application/tspl" \
-  http://<esp-ip>:8080/xprinter/print
+  http://<esp-ip>/xprinter/print
 ```
 
 Only `application/tspl` is accepted; this is required and documented intentionally. Requests with other content types receive `415 Unsupported Media Type`.
@@ -90,7 +90,7 @@ Example:
 python3 -c "open('label.bin','wb').write(bytes([0xff]*25)*70)"
 curl -i -X POST --data-binary @label.bin \
   -H "Content-Type: application/octet-stream" \
-  'http://<esp-ip>:8080/peetouch/print?width=200&height=70&cut=1&density=3'
+  'http://<esp-ip>/peetouch/print?width=200&height=70&cut=1&density=3'
 ```
 
 ### Settings

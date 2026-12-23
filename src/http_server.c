@@ -12,7 +12,7 @@
 #include "brother_pt_2430pc.h"
 #include "xprinter_365b.h"
 
-#define HTTP_SERVER_PORT 8080
+#define HTTP_SERVER_PORT 80
 #define HTTP_SERVER_RECV_RETRIES 3
 #define HTTP_SERVER_RECV_WAIT_SECONDS 1
 
