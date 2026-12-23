@@ -46,3 +46,14 @@ esp_err_t usb_bulk_read(
     size_t capacity,
     uint32_t timeout_ms,
     size_t *length);
+
+esp_err_t usb_bulk_read_start(usb_bulk_device_t *dev);
+
+esp_err_t usb_bulk_read_poll(
+    usb_bulk_device_t *dev,
+    void *buffer,
+    size_t capacity,
+    uint32_t timeout_ms,
+    size_t *length);
+
+void usb_bulk_read_cancel(usb_bulk_device_t *dev);

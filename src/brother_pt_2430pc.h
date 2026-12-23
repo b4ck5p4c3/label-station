@@ -6,9 +6,9 @@
 
 #include "esp_err.h"
 
-#define peetouch_HEAD_WIDTH_PX 128
-#define peetouch_HEAD_WIDTH_BYTES (peetouch_HEAD_WIDTH_PX / 8)
-#define peetouch_DPI 180
+#define PT_HEAD_WIDTH_PX 128
+#define PT_HEAD_WIDTH_BYTES (PT_HEAD_WIDTH_PX / 8)
+#define PT_DPI 180
 
 typedef struct {
     uint16_t error;
@@ -64,6 +64,17 @@ esp_err_t pt_send(
     uint8_t *response,
     size_t response_capacity,
     size_t *response_length);
+
+// Raw stream mode for the network (9100) relay: exclusive printer ownership
+// plus unbuffered bulk IN/OUT access. Must be paired with pt_stream_end().
+esp_err_t pt_stream_begin(void);
+void pt_stream_end(void);
+esp_err_t pt_stream_write(const uint8_t *data, size_t length);
+esp_err_t pt_stream_read(
+    uint8_t *buffer,
+    size_t capacity,
+    uint32_t timeout_ms,
+    size_t *length);
 
 esp_err_t pt_get_status(pt_status_t *status);
 esp_err_t pt_initialize(void);

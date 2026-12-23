@@ -11,21 +11,21 @@
 #include "usb.h"
 #include "usb_bulk.h"
 
-#define peetouch_2430PC_VID 0x04f9
-#define peetouch_2430PC_PID 0x202d
-#define peetouch_INTERFACE 0
-#define peetouch_RESPONSE_TIMEOUT_MS 250
-#define peetouch_RESPONSE_CONTINUE_TIMEOUT_MS 100
-#define peetouch_STATUS_TIMEOUT_MS 500
-#define peetouch_STATUS_ATTEMPTS 5
-#define peetouch_STATUS_RETRY_DELAY_MS 50
-#define peetouch_STATUS_LENGTH 32
-#define peetouch_STATUS_BUFFER_LENGTH 64
-#define peetouch_STATUS_HEADER_0 0x80
-#define peetouch_STATUS_HEADER_1 0x20
-#define peetouch_RASTER_LINE_COMMAND 'G'
-#define peetouch_RASTER_BATCH_SIZE 128
-#define peetouch_DEFAULT_MARGIN_DOTS 20
+#define PT_2430PC_VID 0x04f9
+#define PT_2430PC_PID 0x202d
+#define PT_INTERFACE 0
+#define PT_RESPONSE_TIMEOUT_MS 250
+#define PT_RESPONSE_CONTINUE_TIMEOUT_MS 100
+#define PT_STATUS_TIMEOUT_MS 500
+#define PT_STATUS_ATTEMPTS 5
+#define PT_STATUS_RETRY_DELAY_MS 50
+#define PT_STATUS_LENGTH 32
+#define PT_STATUS_BUFFER_LENGTH 64
+#define PT_STATUS_HEADER_0 0x80
+#define PT_STATUS_HEADER_1 0x20
+#define PT_RASTER_LINE_COMMAND 'G'
+#define PT_RASTER_BATCH_SIZE 128
+#define PT_DEFAULT_MARGIN_DOTS 20
 
 static const char *TAG = "peetouch_2430pc";
 
@@ -34,6 +34,7 @@ typedef struct {
     usb_bulk_device_t bulk;
     SemaphoreHandle_t lock;
     pt_settings_t settings;
+    bool stream_locked;
 } pt_state_t;
 
 static pt_state_t pt;
@@ -234,8 +235,8 @@ esp_err_t pt_send(
         response + *response_length,
         response_capacity - *response_length,
         0,
-        peetouch_RESPONSE_TIMEOUT_MS,
-        peetouch_RESPONSE_CONTINUE_TIMEOUT_MS,
+        PT_RESPONSE_TIMEOUT_MS,
+        PT_RESPONSE_CONTINUE_TIMEOUT_MS,
         &response_bytes);
 
     *response_length += response_bytes;
@@ -252,10 +253,72 @@ out:
     return err;
 }
 
-static void parse_status(const uint8_t raw[peetouch_STATUS_LENGTH], pt_status_t *status)
+esp_err_t pt_stream_begin(void)
+{
+    if (pt.stream_locked) {
+        return ESP_ERR_INVALID_STATE;
+    }
+
+    esp_err_t err = pt_lock();
+    if (err != ESP_OK) {
+        return err;
+    }
+
+    if (!usb_bulk_is_open(&pt.bulk)) {
+        pt_unlock();
+        return ESP_ERR_INVALID_STATE;
+    }
+
+    pt.stream_locked = true;
+    return ESP_OK;
+}
+
+void pt_stream_end(void)
+{
+    if (!pt.stream_locked) {
+        return;
+    }
+
+    usb_bulk_read_cancel(&pt.bulk);
+    pt.stream_locked = false;
+    pt_unlock();
+}
+
+esp_err_t pt_stream_write(const uint8_t *data, size_t length)
+{
+    if (!pt.stream_locked) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    if (data == NULL && length > 0) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    if (length == 0) {
+        return ESP_OK;
+    }
+
+    return pt_write_locked(data, length);
+}
+
+esp_err_t pt_stream_read(
+    uint8_t *buffer,
+    size_t capacity,
+    uint32_t timeout_ms,
+    size_t *length)
+{
+    if (!pt.stream_locked) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    if (buffer == NULL || capacity == 0 || length == NULL) {
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    return usb_bulk_read_poll(&pt.bulk, buffer, capacity, timeout_ms, length);
+}
+
+static void parse_status(const uint8_t raw[PT_STATUS_LENGTH], pt_status_t *status)
 {
     memset(status, 0, sizeof(*status));
-    memcpy(status->raw, raw, peetouch_STATUS_LENGTH);
+    memcpy(status->raw, raw, PT_STATUS_LENGTH);
     status->error = (uint16_t)raw[8] | ((uint16_t)raw[9] << 8);
     status->media_width_mm = raw[10];
     status->media_type = raw[11];
@@ -277,11 +340,11 @@ static void parse_status(const uint8_t raw[peetouch_STATUS_LENGTH], pt_status_t 
 
 static esp_err_t pt_get_status_locked(pt_status_t *status)
 {
-    uint8_t raw[peetouch_STATUS_BUFFER_LENGTH];
+    uint8_t raw[PT_STATUS_BUFFER_LENGTH];
     bool initialized = false;
     esp_err_t err = ESP_ERR_TIMEOUT;
 
-    for (int attempt = 0; attempt < peetouch_STATUS_ATTEMPTS; attempt++) {
+    for (int attempt = 0; attempt < PT_STATUS_ATTEMPTS; attempt++) {
         if (attempt == 1 && !initialized) {
             err = pt_write_locked(cmd_init, sizeof(cmd_init));
             if (err != ESP_OK) {
@@ -299,9 +362,9 @@ static esp_err_t pt_get_status_locked(pt_status_t *status)
         esp_err_t read_err = pt_read_chunks_locked(
             raw,
             sizeof(raw),
-            peetouch_STATUS_LENGTH,
-            peetouch_STATUS_TIMEOUT_MS,
-            peetouch_RESPONSE_CONTINUE_TIMEOUT_MS,
+            PT_STATUS_LENGTH,
+            PT_STATUS_TIMEOUT_MS,
+            PT_RESPONSE_CONTINUE_TIMEOUT_MS,
             &length);
 
         if (read_err == ESP_ERR_NOT_SUPPORTED) {
@@ -309,9 +372,9 @@ static esp_err_t pt_get_status_locked(pt_status_t *status)
         }
 
         if (read_err == ESP_OK &&
-            length >= peetouch_STATUS_LENGTH &&
-            raw[0] == peetouch_STATUS_HEADER_0 &&
-            raw[1] == peetouch_STATUS_HEADER_1) {
+            length >= PT_STATUS_LENGTH &&
+            raw[0] == PT_STATUS_HEADER_0 &&
+            raw[1] == PT_STATUS_HEADER_1) {
             parse_status(raw, status);
             return ESP_OK;
         }
@@ -323,8 +386,8 @@ static esp_err_t pt_get_status_locked(pt_status_t *status)
             err = read_err;
         }
 
-        if (attempt + 1 < peetouch_STATUS_ATTEMPTS) {
-            vTaskDelay(pdMS_TO_TICKS(peetouch_STATUS_RETRY_DELAY_MS));
+        if (attempt + 1 < PT_STATUS_ATTEMPTS) {
+            vTaskDelay(pdMS_TO_TICKS(PT_STATUS_RETRY_DELAY_MS));
         }
     }
 
@@ -560,11 +623,11 @@ static esp_err_t pt_configure_print_locked(
         has_margin = true;
     }
     else if (!auto_cut) {
-        margin = peetouch_DEFAULT_MARGIN_DOTS;
+        margin = PT_DEFAULT_MARGIN_DOTS;
         has_margin = true;
     }
-    if (has_margin && !auto_cut && margin < peetouch_DEFAULT_MARGIN_DOTS) {
-        margin = peetouch_DEFAULT_MARGIN_DOTS;
+    if (has_margin && !auto_cut && margin < PT_DEFAULT_MARGIN_DOTS) {
+        margin = PT_DEFAULT_MARGIN_DOTS;
     }
     if (has_margin) {
         return pt_set_margin_locked(margin);
@@ -580,18 +643,18 @@ static esp_err_t pt_write_bitmap_locked(
     size_t stride,
     bool cut)
 {
-    static uint8_t batch[peetouch_RASTER_BATCH_SIZE];
+    static uint8_t batch[PT_RASTER_BATCH_SIZE];
     size_t batch_used = 0;
 
-    uint8_t packet[3 + peetouch_HEAD_WIDTH_BYTES];
-    packet[0] = peetouch_RASTER_LINE_COMMAND;
-    packet[1] = peetouch_HEAD_WIDTH_BYTES;
+    uint8_t packet[3 + PT_HEAD_WIDTH_BYTES];
+    packet[0] = PT_RASTER_LINE_COMMAND;
+    packet[1] = PT_HEAD_WIDTH_BYTES;
     packet[2] = 0x00;
 
-    size_t head_offset = (peetouch_HEAD_WIDTH_PX / 2) - (height_px / 2);
+    size_t head_offset = (PT_HEAD_WIDTH_PX / 2) - (height_px / 2);
 
     for (size_t x = 0; x < width_px; x++) {
-        memset(packet + 3, 0, peetouch_HEAD_WIDTH_BYTES);
+        memset(packet + 3, 0, PT_HEAD_WIDTH_BYTES);
 
         uint8_t input_mask = (uint8_t)(0x80u >> (x & 7u));
         size_t input_byte = x >> 3;
@@ -601,7 +664,7 @@ static esp_err_t pt_write_bitmap_locked(
                 continue;
             }
             size_t dot = head_offset + (height_px - 1 - y);
-            size_t byte_index = peetouch_HEAD_WIDTH_BYTES - 1 - (dot >> 3);
+            size_t byte_index = PT_HEAD_WIDTH_BYTES - 1 - (dot >> 3);
             packet[3 + byte_index] |= (uint8_t)(1u << (dot & 7u));
         }
 
@@ -637,7 +700,7 @@ esp_err_t pt_print_bitmap(
     const pt_print_options_t *options)
 {
     if (pixels == NULL || width_px == 0 || height_px == 0 ||
-        height_px > peetouch_HEAD_WIDTH_PX) {
+        height_px > PT_HEAD_WIDTH_PX) {
         return ESP_ERR_INVALID_ARG;
     }
 
@@ -710,7 +773,7 @@ static esp_err_t pt_new_device(
         goto done;
     }
 
-    err = usb_bulk_open(&pt.bulk, client, device, peetouch_INTERFACE);
+    err = usb_bulk_open(&pt.bulk, client, device, PT_INTERFACE);
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "PT-2430PC start failed: %s", esp_err_to_name(err));
         goto done;
@@ -762,8 +825,8 @@ esp_err_t pt_register(void)
     }
 
     const usb_driver_config_t config = {
-        .vid = peetouch_2430PC_VID,
-        .pid = peetouch_2430PC_PID,
+        .vid = PT_2430PC_VID,
+        .pid = PT_2430PC_PID,
         .name = "PT-2430PC",
         .on_new_dev = pt_new_device,
         .on_dev_gone = pt_device_gone,

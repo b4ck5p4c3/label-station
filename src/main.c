@@ -1,3 +1,4 @@
+#include "brother_http_server.h"
 #include "error.h"
 #include "esp_log.h"
 #include "hardware.h"
@@ -28,6 +29,7 @@ void app_main(void)
     ERROR_CHECK(usb_start_monitor());
 
     ERROR_CHECK(http_server_start());
+    ERROR_CHECK(pt_server_start());
 
     ESP_LOGI(TAG, "ready");
 }

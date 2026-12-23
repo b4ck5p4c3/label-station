@@ -481,8 +481,8 @@ static esp_err_t peetouch_status_handler(httpd_req_t *req)
         "\"mode\":%u,\"density\":%u,\"media_length\":%u,\"status_type\":%u,"
         "\"phase_type\":%u,\"phase_number\":%u,\"notification_number\":%u,"
         "\"tape_color\":%u,\"text_color\":%u,\"hw_setting\":%u,\"raw\":\"%s\"}",
-        (unsigned)peetouch_HEAD_WIDTH_PX,
-        (unsigned)peetouch_DPI,
+        (unsigned)PT_HEAD_WIDTH_PX,
+        (unsigned)PT_DPI,
         (unsigned)status.media_width_mm,
         (unsigned)pt_printable_width_px(status.media_width_mm),
         (unsigned)status.media_type,
@@ -542,7 +542,7 @@ static esp_err_t peetouch_print_handler(httpd_req_t *req)
     uint32_t width_value = 0;
     uint32_t height_value = 0;
     if (query_uint(query, "width", 65535, &width_value) != QUERY_VALID ||
-        query_uint(query, "height", peetouch_HEAD_WIDTH_PX, &height_value) != QUERY_VALID ||
+        query_uint(query, "height", PT_HEAD_WIDTH_PX, &height_value) != QUERY_VALID ||
         width_value == 0 || height_value == 0) {
         return send_status(req, "400 Bad Request");
     }
