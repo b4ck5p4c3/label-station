@@ -1,7 +1,7 @@
 #include "led.h"
 
-#include "hardware.h"
-
+#include <stdatomic.h>
+#include <stdbool.h>
 #include <stdint.h>
 
 #include <esp_log.h>
@@ -13,24 +13,7 @@ static const char *TAG = "led";
 
 static led_strip_handle_t strip;
 static TaskHandle_t task_handle;
-
-// ------------------------------------------ LED Output -------------------------------------------
-
-#define LED_BRIGHTNESS_PCT 50
-
-static void led_show(uint8_t red, uint8_t green, uint8_t blue)
-{
-    uint32_t r = (uint32_t)red * LED_BRIGHTNESS_PCT / 100U;
-    uint32_t g = (uint32_t)green * LED_BRIGHTNESS_PCT / 100U;
-    uint32_t b = (uint32_t)blue * LED_BRIGHTNESS_PCT / 100U;
-
-    esp_err_t err = led_strip_set_pixel(strip, 0, r, g, b);
-    if (err == ESP_OK) {
-        err = led_strip_refresh(strip);
-    } else {
-        ESP_LOGW(TAG, "LED update failed: %s", esp_err_to_name(err));
-    }
-}
+static atomic_int current_status = LED_STATUS_NO_WIFI;
 
 // ---------------------------------------- Wi-Fi Indicator ----------------------------------------
 
@@ -47,28 +30,6 @@ static uint8_t led_breath_level(uint32_t elapsed_ms)
     return (uint8_t)(255.0f * eased);
 }
 
-static void blink_no_wifi(void *arg)
-{
-    (void)arg;
-
-    TickType_t started = xTaskGetTickCount();
-    for (;;) {
-        uint32_t elapsed = (xTaskGetTickCount() - started) * portTICK_PERIOD_MS;
-        led_show(0, 0, led_breath_level(elapsed));
-        vTaskDelay(pdMS_TO_TICKS(LED_BREATH_STEP_MS));
-    }
-}
-
-static void solid_green(void *arg)
-{
-    (void)arg;
-
-    led_show(0, 255, 0);
-    for (;;) {
-        vTaskDelay(portMAX_DELAY);
-    }
-}
-
 // ----------------------------------------- SOS Indicator -----------------------------------------
 
 #define SOS_DOT_MS 150
@@ -77,46 +38,91 @@ static void solid_green(void *arg)
 #define SOS_LETTER_GAP_MS 450
 #define SOS_REPEAT_GAP_MS 1000
 
-static void sos_mark(uint32_t duration_ms)
+typedef struct {
+    bool on;
+    uint32_t duration_ms;
+} sos_segment_t;
+
+static const sos_segment_t sos_pattern[] = {
+    {true, SOS_DOT_MS},         {false, SOS_SYMBOL_GAP_MS}, {true, SOS_DOT_MS},
+    {false, SOS_SYMBOL_GAP_MS}, {true, SOS_DOT_MS},         {false, SOS_SYMBOL_GAP_MS},
+    {false, SOS_LETTER_GAP_MS}, {true, SOS_DASH_MS},        {false, SOS_SYMBOL_GAP_MS},
+    {true, SOS_DASH_MS},        {false, SOS_SYMBOL_GAP_MS}, {true, SOS_DASH_MS},
+    {false, SOS_SYMBOL_GAP_MS}, {false, SOS_LETTER_GAP_MS}, {true, SOS_DOT_MS},
+    {false, SOS_SYMBOL_GAP_MS}, {true, SOS_DOT_MS},         {false, SOS_SYMBOL_GAP_MS},
+    {true, SOS_DOT_MS},         {false, SOS_SYMBOL_GAP_MS}, {false, SOS_REPEAT_GAP_MS},
+};
+
+// ------------------------------------------- Led Task --------------------------------------------
+
+#define LED_DIM_PCT 50
+
+static uint8_t led_dim(uint8_t value)
 {
-    led_show(255, 0, 0);
-    vTaskDelay(pdMS_TO_TICKS(duration_ms));
-    led_show(0, 0, 0);
-    vTaskDelay(pdMS_TO_TICKS(SOS_SYMBOL_GAP_MS));
+    return (uint8_t)((uint32_t)value * LED_DIM_PCT / 100U);
 }
 
-static void blink_sos(void *arg)
+static void led_show(uint8_t red, uint8_t green, uint8_t blue)
 {
-    (void)arg;
-
-    for (;;) {
-        for (int i = 0; i < 3; i++) {
-            sos_mark(SOS_DOT_MS);
-        }
-        vTaskDelay(pdMS_TO_TICKS(SOS_LETTER_GAP_MS));
-
-        for (int i = 0; i < 3; i++) {
-            sos_mark(SOS_DASH_MS);
-        }
-        vTaskDelay(pdMS_TO_TICKS(SOS_LETTER_GAP_MS));
-
-        for (int i = 0; i < 3; i++) {
-            sos_mark(SOS_DOT_MS);
-        }
-        vTaskDelay(pdMS_TO_TICKS(SOS_REPEAT_GAP_MS));
+    esp_err_t err = led_strip_set_pixel(strip, 0, red, green, blue);
+    if (err == ESP_OK) {
+        err = led_strip_refresh(strip);
+    }
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "LED update failed: %s", esp_err_to_name(err));
     }
 }
 
-// ----------------------------------------- Task Control ------------------------------------------
-
-#define LED_TASK_STACK_SIZE 2048
-#define LED_TASK_PRIORITY 3
-
-static void start_task(TaskFunction_t task, const char *name)
+static void led_task(void *arg)
 {
-    if (xTaskCreate(task, name, LED_TASK_STACK_SIZE, NULL, LED_TASK_PRIORITY, &task_handle) !=
-        pdPASS) {
-        ESP_LOGW(TAG, "failed to start LED task %s", name);
+    (void)arg;
+
+    int active_status = -1;
+    TickType_t animation_started = 0;
+    size_t sos_index = 0;
+
+    for (;;) {
+        led_status_t status = (led_status_t)atomic_load(&current_status);
+        if ((int)status != active_status) {
+            active_status = (int)status;
+            animation_started = xTaskGetTickCount();
+            sos_index = 0;
+        }
+
+        uint32_t delay_ms = UINT32_MAX;
+
+        switch (status) {
+        case LED_STATUS_NO_WIFI: {
+            uint32_t elapsed = (xTaskGetTickCount() - animation_started) * portTICK_PERIOD_MS;
+            led_show(0, 0, led_dim(led_breath_level(elapsed)));
+            delay_ms = LED_BREATH_STEP_MS;
+            break;
+        }
+
+        case LED_STATUS_WIFI_CONNECTED: {
+            led_show(0, led_dim(255), 0);
+            delay_ms = UINT32_MAX;
+            break;
+        }
+
+        case LED_STATUS_FATAL_ERROR: {
+            const sos_segment_t *segment = &sos_pattern[sos_index];
+            led_show(segment->on ? 255 : 0, 0, 0);
+            delay_ms = segment->duration_ms;
+            sos_index = (sos_index + 1) % (sizeof(sos_pattern) / sizeof(sos_pattern[0]));
+            break;
+        }
+        }
+
+        TickType_t wait_ticks = (delay_ms == UINT32_MAX) ? portMAX_DELAY : pdMS_TO_TICKS(delay_ms);
+        ulTaskNotifyTake(pdTRUE, wait_ticks);
+    }
+}
+
+static void start_task(void)
+{
+    if (xTaskCreate(led_task, "led", 4096, NULL, 3, &task_handle) != pdPASS) {
+        ESP_LOGW(TAG, "failed to start LED task");
     }
 }
 
@@ -125,14 +131,15 @@ static void start_task(TaskFunction_t task, const char *name)
 esp_err_t led_init(void)
 {
     led_strip_config_t strip_config = {
-        .strip_gpio_num = RGB_LED_GPIO,
+        .strip_gpio_num = 48,
         .max_leds = 1,
         .led_model = LED_MODEL_WS2812,
         .color_component_format = LED_STRIP_COLOR_COMPONENT_FMT_GRB,
     };
+
     led_strip_rmt_config_t rmt_config = {
         .clk_src = RMT_CLK_SRC_DEFAULT,
-        .resolution_hz = RGB_LED_RESOLUTION_HZ,
+        .resolution_hz = 10000000,
     };
 
     esp_err_t err = led_strip_new_rmt_device(&strip_config, &rmt_config, &strip);
@@ -142,27 +149,21 @@ esp_err_t led_init(void)
 
     led_show(0, 0, 0);
 
-    led_set_status(LED_STATUS_NO_WIFI);
+    atomic_init(&current_status, LED_STATUS_NO_WIFI);
+    start_task();
 
     return ESP_OK;
 }
 
 void led_set_status(led_status_t status)
 {
-    if (task_handle != NULL) {
-        vTaskDelete(task_handle);
-        task_handle = NULL;
+    int previous = atomic_exchange(&current_status, (int)status);
+    if (previous == (int)status) {
+        return;
     }
 
-    switch (status) {
-    case LED_STATUS_NO_WIFI:
-        start_task(blink_no_wifi, "led_no_wifi");
-        break;
-    case LED_STATUS_WIFI_CONNECTED:
-        start_task(solid_green, "led_connected");
-        break;
-    case LED_STATUS_FATAL_ERROR:
-        start_task(blink_sos, "led_sos");
-        break;
+    TaskHandle_t handle = task_handle;
+    if (handle != NULL) {
+        xTaskNotifyGive(handle);
     }
 }
