@@ -27,7 +27,9 @@ Web assets in `assets/` (Swagger UI, OpenAPI spec and 404 page) are embedded int
 
 ## Configuration
 
-Hardware settings and Wi-Fi credentials are in `src/hardware.h`.
+Wi-Fi credentials are in `src/wifi_credentials.h`. Copy `src/wifi_credentials.example.h` to `src/wifi_credentials.h`, fill in `WIFI_SSID` and `WIFI_PASSWORD`, and optionally set `WIFI_BSSID` (`AA:BB:CC:DD:EE:FF`) to lock the device to a specific access point for mesh networks.
+
+## API
 
 The HTTP server starts on port `8080` independently of the printer. Swagger UI is available at `http://<esp-ip>:8080/` and the OpenAPI spec at `http://<esp-ip>:8080/openapi.yaml`. The Xprinter endpoint is:
 

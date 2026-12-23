@@ -1,7 +1,10 @@
 #include "wifi.h"
 
+#include <assert.h>
+#include <stdio.h>
 #include <string.h>
 
+#include "error.h"
 #include "esp_event.h"
 #include "esp_log.h"
 #include "esp_netif.h"
@@ -12,15 +15,20 @@
 #include "freertos/task.h"
 #include "hardware.h"
 #include "nvs_flash.h"
+#include "wifi_credentials.h"
+
+#ifndef WIFI_BSSID
+#define WIFI_BSSID ""
+#endif
 
 #define WIFI_STARTED_BIT BIT0
 #define WIFI_UP_BIT BIT1
-#define WIFI_FAIL_BIT BIT2
-#define WIFI_DOWN_BIT BIT3
+#define WIFI_DOWN_BIT BIT2
 
 static const char *TAG = "wifi";
 static EventGroupHandle_t s_wifi_event_group;
 static esp_netif_t *s_wifi_netif;
+static TaskHandle_t s_wifi_reconnect_task;
 static bool s_wifi_started;
 
 static const char *wifi_reason_name(uint8_t reason)
@@ -60,10 +68,10 @@ static void wifi_event_handler(void *arg, esp_event_base_t base, int32_t id, voi
     (void)arg;
 
     if (base == WIFI_EVENT && id == WIFI_EVENT_STA_START) {
-        xEventGroupSetBits(s_wifi_event_group, WIFI_STARTED_BIT | WIFI_DOWN_BIT);
+        xEventGroupSetBits(s_wifi_event_group, WIFI_STARTED_BIT);
     } else if (base == WIFI_EVENT && id == WIFI_EVENT_STA_DISCONNECTED) {
         xEventGroupClearBits(s_wifi_event_group, WIFI_UP_BIT);
-        xEventGroupSetBits(s_wifi_event_group, WIFI_FAIL_BIT | WIFI_DOWN_BIT);
+        xEventGroupSetBits(s_wifi_event_group, WIFI_DOWN_BIT);
         const wifi_event_sta_disconnected_t *event = data;
         ESP_LOGW(
             TAG,
@@ -72,7 +80,7 @@ static void wifi_event_handler(void *arg, esp_event_base_t base, int32_t id, voi
             wifi_reason_name(event->reason),
             event->rssi);
     } else if (base == IP_EVENT && id == IP_EVENT_STA_GOT_IP) {
-        xEventGroupClearBits(s_wifi_event_group, WIFI_FAIL_BIT | WIFI_DOWN_BIT);
+        xEventGroupClearBits(s_wifi_event_group, WIFI_DOWN_BIT);
         xEventGroupSetBits(s_wifi_event_group, WIFI_UP_BIT);
     }
 }
@@ -101,7 +109,7 @@ esp_err_t wifi_init(void)
     }
 
     err = esp_event_loop_create_default();
-    if (err != ESP_OK && err != ESP_ERR_INVALID_STATE) {
+    if (err != ESP_OK) {
         return err;
     }
 
@@ -186,83 +194,113 @@ fail:
     return err;
 }
 
-esp_err_t wifi_connect(const char *ssid, const char *password)
+static esp_err_t parse_mac(const char *str, uint8_t out[6])
 {
-    if (!s_wifi_started) {
-        return ESP_ERR_INVALID_STATE;
-    }
-    if (ssid == NULL || password == NULL) {
+    unsigned int bytes[6];
+    char trailing;
+    if (sscanf(str, "%2x:%2x:%2x:%2x:%2x:%2x%c", &bytes[0], &bytes[1], &bytes[2],
+               &bytes[3], &bytes[4], &bytes[5], &trailing) != 6) {
+        ESP_LOGE(TAG, "invalid bssid: %s", str);
         return ESP_ERR_INVALID_ARG;
     }
-
-    size_t ssid_len = strlen(ssid);
-    size_t password_len = strlen(password);
-    if (ssid_len == 0 || ssid_len > sizeof(((wifi_config_t *)0)->sta.ssid) ||
-        password_len > sizeof(((wifi_config_t *)0)->sta.password)) {
-        return ESP_ERR_INVALID_ARG;
+    for (int i = 0; i < 6; i++) {
+        if (bytes[i] > 0xFF) {
+            ESP_LOGE(TAG, "invalid bssid: %s", str);
+            return ESP_ERR_INVALID_ARG;
+        }
+        out[i] = (uint8_t)bytes[i];
     }
+    return ESP_OK;
+}
 
-    if ((xEventGroupGetBits(s_wifi_event_group) & WIFI_UP_BIT) != 0) {
-        xEventGroupClearBits(s_wifi_event_group, WIFI_DOWN_BIT);
-        (void)esp_wifi_disconnect();
-        (void)xEventGroupWaitBits(
+static void wifi_reconnect_task(void *arg)
+{
+    (void)arg;
+
+    for (;;) {
+        while ((xEventGroupGetBits(s_wifi_event_group) & WIFI_UP_BIT) == 0) {
+            xEventGroupClearBits(s_wifi_event_group, WIFI_UP_BIT | WIFI_DOWN_BIT);
+
+            esp_err_t err = esp_wifi_connect();
+            if (err != ESP_OK) {
+                ESP_LOGW(TAG, "connect failed: %s", esp_err_to_name(err));
+            } else {
+                EventBits_t bits = xEventGroupWaitBits(
+                    s_wifi_event_group,
+                    WIFI_UP_BIT | WIFI_DOWN_BIT,
+                    pdFALSE,
+                    pdFALSE,
+                    pdMS_TO_TICKS(WIFI_CONNECT_ATTEMPT_TIMEOUT_MS));
+                if ((bits & WIFI_UP_BIT) != 0) {
+                    esp_netif_ip_info_t ip;
+                    if (esp_netif_get_ip_info(s_wifi_netif, &ip) == ESP_OK) {
+                        ESP_LOGI(TAG, "wifi " IPSTR, IP2STR(&ip.ip));
+                    }
+                    break;
+                }
+                if ((bits & WIFI_DOWN_BIT) != 0) {
+                    ESP_LOGW(TAG, "connect attempt failed");
+                } else {
+                    ESP_LOGW(TAG, "connect attempt timed out");
+                }
+                (void)esp_wifi_disconnect();
+            }
+
+            vTaskDelay(pdMS_TO_TICKS(WIFI_RETRY_DELAY_MS));
+        }
+
+        xEventGroupWaitBits(
             s_wifi_event_group,
             WIFI_DOWN_BIT,
             pdFALSE,
             pdTRUE,
-            pdMS_TO_TICKS(WIFI_DISCONNECT_TIMEOUT_MS));
+            portMAX_DELAY);
+    }
+}
+
+esp_err_t wifi_connect(void)
+{
+    if (!s_wifi_started) {
+        return ESP_ERR_INVALID_STATE;
     }
 
-    xEventGroupClearBits(s_wifi_event_group, WIFI_UP_BIT | WIFI_FAIL_BIT | WIFI_DOWN_BIT);
+    uint8_t bssid_bytes[6] = { 0 };
+    bool bssid_set = false;
+    if (WIFI_BSSID[0] != '\0') {
+        ERROR_CHECK(parse_mac(WIFI_BSSID, bssid_bytes));
+        bssid_set = true;
+    }
 
     wifi_config_t wifi_config = { 0 };
-    memcpy(wifi_config.sta.ssid, ssid, ssid_len);
-    memcpy(wifi_config.sta.password, password, password_len);
+    memcpy(wifi_config.sta.ssid, WIFI_SSID, strlen(WIFI_SSID));
+    memcpy(wifi_config.sta.password, WIFI_PASSWORD, strlen(WIFI_PASSWORD));
     wifi_config.sta.threshold.authmode = WIFI_AUTH_OPEN;
+    if (bssid_set) {
+        memcpy(wifi_config.sta.bssid, bssid_bytes, sizeof(wifi_config.sta.bssid));
+        wifi_config.sta.bssid_set = true;
+    }
 
     esp_err_t err = esp_wifi_set_config(WIFI_IF_STA, &wifi_config);
     if (err != ESP_OK) {
         return err;
     }
 
-    esp_err_t last_err = ESP_FAIL;
-    for (int attempt = 1; attempt <= WIFI_CONNECT_ATTEMPTS; attempt++) {
-        xEventGroupClearBits(s_wifi_event_group, WIFI_UP_BIT | WIFI_FAIL_BIT);
+    xEventGroupClearBits(s_wifi_event_group, WIFI_UP_BIT);
+    xEventGroupSetBits(s_wifi_event_group, WIFI_DOWN_BIT);
 
-        err = esp_wifi_connect();
-        if (err != ESP_OK) {
-            last_err = err;
-            ESP_LOGW(TAG, "connect attempt %d/%d failed: %s", attempt, WIFI_CONNECT_ATTEMPTS, esp_err_to_name(err));
-        } else {
-            EventBits_t bits = xEventGroupWaitBits(
-                s_wifi_event_group,
-                WIFI_UP_BIT | WIFI_FAIL_BIT,
-                pdFALSE,
-                pdFALSE,
-                pdMS_TO_TICKS(WIFI_CONNECT_ATTEMPT_TIMEOUT_MS));
-            if ((bits & WIFI_UP_BIT) != 0) {
-                esp_netif_ip_info_t ip;
-                err = esp_netif_get_ip_info(s_wifi_netif, &ip);
-                if (err != ESP_OK) {
-                    return err;
-                }
-                ESP_LOGI(TAG, "wifi " IPSTR, IP2STR(&ip.ip));
-                return ESP_OK;
-            }
-            if ((bits & WIFI_FAIL_BIT) != 0) {
-                last_err = ESP_FAIL;
-                ESP_LOGW(TAG, "connect attempt %d/%d failed", attempt, WIFI_CONNECT_ATTEMPTS);
-            } else {
-                last_err = ESP_ERR_TIMEOUT;
-                ESP_LOGW(TAG, "connect attempt %d/%d timed out", attempt, WIFI_CONNECT_ATTEMPTS);
-            }
+    if (s_wifi_reconnect_task == NULL) {
+        if (xTaskCreate(
+                wifi_reconnect_task,
+                "wifi_reconnect",
+                4096,
+                NULL,
+                5,
+                &s_wifi_reconnect_task) != pdPASS) {
+            return ESP_ERR_NO_MEM;
         }
-
-        if (attempt < WIFI_CONNECT_ATTEMPTS) {
-            (void)esp_wifi_disconnect();
-            vTaskDelay(pdMS_TO_TICKS(WIFI_RETRY_DELAY_MS));
-        }
+    } else {
+        (void)esp_wifi_disconnect();
     }
 
-    return last_err;
+    return ESP_OK;
 }

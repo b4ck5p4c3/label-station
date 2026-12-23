@@ -17,7 +17,7 @@ void app_main(void)
     ERROR_CHECK(led_init());
 
     ERROR_CHECK(wifi_init());
-    ERROR_CHECK(wifi_connect(WIFI_SSID, WIFI_PASSWORD));
+    ERROR_CHECK(wifi_connect());
 
     ERROR_CHECK(usb_init());
     ERROR_CHECK(xp_register());

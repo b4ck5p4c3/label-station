@@ -17,3 +17,6 @@ managed_components/
 
 # Generated
 src/assets.h
+
+# Wi-Fi credentials
+src/wifi_credentials.h
