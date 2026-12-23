@@ -3,6 +3,7 @@
 #include "hardware.h"
 #include "http_server.h"
 #include "led.h"
+#include "mdns_service.h"
 #include "brother_pt_2430pc.h"
 #include "usb.h"
 #include "wifi.h"
@@ -18,6 +19,8 @@ void app_main(void)
 
     ERROR_CHECK(wifi_init());
     ERROR_CHECK(wifi_connect());
+
+    ERROR_CHECK(mdns_start());
 
     ERROR_CHECK(usb_init());
     ERROR_CHECK(xp_register());
