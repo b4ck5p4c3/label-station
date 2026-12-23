@@ -5,10 +5,9 @@
 Adds a network printer queue for the Brother PT-2430PC connected through LabelStation.
 
 .DESCRIPTION
-Assumes the Brother PT-2430PC driver was installed normally with the official
-Brother installer (driver files in the default spool driver directory and the
-driver registered in Windows). Creates a Standard TCP/IP Port pointing at the
-LabelStation ESP32 and a printer queue using the installed driver.
+Assumes the Brother PT-2430PC driver is registered in Windows. Creates a
+Standard TCP/IP Port pointing at the LabelStation ESP32 and a printer queue
+using the installed driver.
 
 .PARAMETER PrinterHost
 IPv4 address or DNS hostname of the LabelStation ESP32. Hostnames are resolved to IPv4.
@@ -85,23 +84,6 @@ function Resolve-PrinterIPv4 {
     return $ipv4.ToString()
 }
 
-function Get-DefaultDriverDirectory {
-    $root = Join-Path $env:SystemRoot 'System32\spool\drivers'
-    $candidates = @(
-        (Join-Path $root 'x64\3'),
-        (Join-Path $root 'W32X86\3'),
-        (Join-Path $root 'ARM64\3')
-    )
-    foreach ($dir in $candidates) {
-        if ((Test-Path -LiteralPath (Join-Path $dir 'pt243v.dll')) -and
-            (Test-Path -LiteralPath (Join-Path $dir 'pt243ad.ptd')) -and
-            (Test-Path -LiteralPath (Join-Path $dir 'pt243l.dll'))) {
-            return $dir
-        }
-    }
-    return $null
-}
-
 function Get-InstalledPt243Driver {
     $drivers = @(Get-PrinterDriver -ErrorAction Stop)
     $exact = $drivers | Where-Object { $_.Name -ieq 'Brother PT-2430PC' } | Select-Object -First 1
@@ -141,23 +123,12 @@ if (-not $PortName) {
     $PortName = "PTLAN_$ipPart"
 }
 
-$driverDir = Get-DefaultDriverDirectory
-if (-not $driverDir) {
-    throw 'PT-2430PC driver files were not found in the default Windows spool driver directory. Install the driver with the official Brother installer first.'
-}
-Write-Host "Driver files found in: $driverDir"
-
 $driver = Get-InstalledPt243Driver
 if (-not $driver) {
     throw 'Printer driver "Brother PT-2430PC" is not registered with Windows. Install it with the official Brother installer first.'
 }
 $DriverName = $driver.Name
 Write-Host "Using installed driver: $DriverName"
-
-$brotherReg = 'HKLM:\SOFTWARE\Brother Industries, Ltd.\P-touch\Driver\3.0\Brother PT-2430PC'
-if (-not (Test-Path -LiteralPath $brotherReg)) {
-    Write-Warning "Brother driver registry key was not found at: $brotherReg"
-}
 
 $existingPort = Get-PrinterPort -Name $PortName -ErrorAction SilentlyContinue
 if ($existingPort) {
