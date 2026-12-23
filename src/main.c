@@ -1,14 +1,15 @@
 #include "brother_http_server.h"
+#include "brother_pt_2430pc.h"
 #include "error.h"
-#include "esp_log.h"
 #include "hardware.h"
 #include "http_server.h"
 #include "led.h"
 #include "mdns_service.h"
-#include "brother_pt_2430pc.h"
 #include "usb.h"
 #include "wifi.h"
 #include "xprinter_365b.h"
+
+#include <esp_log.h>
 
 static const char *TAG = "labelstation";
 

@@ -4,10 +4,10 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#include "esp_err.h"
-#include "freertos/FreeRTOS.h"
-#include "freertos/semphr.h"
-#include "usb/usb_host.h"
+#include <esp_err.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/semphr.h>
+#include <usb/usb_host.h>
 
 typedef struct {
     usb_host_client_handle_t client;
@@ -28,11 +28,10 @@ typedef struct {
     bool in_in_flight;
 } usb_bulk_device_t;
 
-esp_err_t usb_bulk_open(
-    usb_bulk_device_t *dev,
-    usb_host_client_handle_t client,
-    usb_device_handle_t device,
-    uint8_t interface_num);
+esp_err_t usb_bulk_open(usb_bulk_device_t *dev,
+                        usb_host_client_handle_t client,
+                        usb_device_handle_t device,
+                        uint8_t interface_num);
 
 bool usb_bulk_close(usb_bulk_device_t *dev, bool release_interface);
 
@@ -41,19 +40,11 @@ bool usb_bulk_is_open(const usb_bulk_device_t *dev);
 esp_err_t usb_bulk_write(usb_bulk_device_t *dev, const void *data, size_t length);
 
 esp_err_t usb_bulk_read(
-    usb_bulk_device_t *dev,
-    void *buffer,
-    size_t capacity,
-    uint32_t timeout_ms,
-    size_t *length);
+    usb_bulk_device_t *dev, void *buffer, size_t capacity, uint32_t timeout_ms, size_t *length);
 
 esp_err_t usb_bulk_read_start(usb_bulk_device_t *dev);
 
 esp_err_t usb_bulk_read_poll(
-    usb_bulk_device_t *dev,
-    void *buffer,
-    size_t capacity,
-    uint32_t timeout_ms,
-    size_t *length);
+    usb_bulk_device_t *dev, void *buffer, size_t capacity, uint32_t timeout_ms, size_t *length);
 
 void usb_bulk_read_cancel(usb_bulk_device_t *dev);

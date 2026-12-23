@@ -1,13 +1,12 @@
 #include "xprinter_365b.h"
 
-#include <stdbool.h>
-
-#include "esp_log.h"
-#include "freertos/FreeRTOS.h"
-#include "freertos/semphr.h"
 #include "hardware.h"
 #include "usb.h"
 #include "usb_bulk.h"
+
+#include <esp_log.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/semphr.h>
 
 #define XPRINTER_365B_VID 0x1fc9
 #define XPRINTER_365B_PID 0x2016
@@ -26,15 +25,13 @@ typedef struct {
 static xp_state_t xp;
 static bool registered;
 
-esp_err_t xp_send(
-    const uint8_t *command,
-    size_t command_length,
-    uint8_t *response,
-    size_t response_capacity,
-    size_t *response_length)
+esp_err_t xp_send(const uint8_t *command,
+                  size_t command_length,
+                  uint8_t *response,
+                  size_t response_capacity,
+                  size_t *response_length)
 {
-    if (command == NULL || command_length == 0 ||
-        response == NULL || response_capacity == 0) {
+    if (command == NULL || command_length == 0 || response == NULL || response_capacity == 0) {
         return ESP_ERR_INVALID_ARG;
     }
 
@@ -60,12 +57,11 @@ esp_err_t xp_send(
     for (;;) {
         size_t length = 0;
 
-        esp_err_t read_err = usb_bulk_read(
-            &xp.bulk,
-            response + *response_length,
-            response_capacity - *response_length,
-            timeout_ms,
-            &length);
+        esp_err_t read_err = usb_bulk_read(&xp.bulk,
+                                           response + *response_length,
+                                           response_capacity - *response_length,
+                                           timeout_ms,
+                                           &length);
 
         if (read_err == ESP_ERR_NOT_SUPPORTED || read_err == ESP_ERR_TIMEOUT) {
             break;
@@ -99,10 +95,9 @@ out:
     return err;
 }
 
-static esp_err_t xp_new_device(
-    usb_driver_t *driver,
-    usb_host_client_handle_t client,
-    usb_device_handle_t device)
+static esp_err_t xp_new_device(usb_driver_t *driver,
+                               usb_host_client_handle_t client,
+                               usb_device_handle_t device)
 {
     (void)driver;
 
@@ -122,11 +117,7 @@ static esp_err_t xp_new_device(
         goto done;
     }
 
-    ESP_LOGI(
-        TAG,
-        "XP-365B ready (OUT 0x%02x, IN 0x%02x)",
-        xp.bulk.ep_out,
-        xp.bulk.ep_in);
+    ESP_LOGI(TAG, "XP-365B ready (OUT 0x%02x, IN 0x%02x)", xp.bulk.ep_out, xp.bulk.ep_in);
 
 done:
     xSemaphoreGive(xp.lock);

@@ -1,14 +1,14 @@
 #include "usb.h"
 
-#include <stdbool.h>
-#include <string.h>
-
 #include "error.h"
-#include "esp_log.h"
-#include "freertos/FreeRTOS.h"
-#include "freertos/queue.h"
-#include "freertos/task.h"
-#include "usb/usb_host.h"
+
+#include <stdbool.h>
+
+#include <esp_log.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/queue.h>
+#include <freertos/task.h>
+#include <usb/usb_host.h>
 
 #define USB_CLIENT_EVENT_QUEUE_LEN 32
 #define USB_LIB_TASK_STACK 4096
@@ -38,7 +38,6 @@ static QueueHandle_t client_events;
 static usb_driver_t drivers[USB_DRIVER_MAX];
 static usb_active_device_t active_devices[USB_ACTIVE_DEVICE_MAX];
 static portMUX_TYPE driver_mux = portMUX_INITIALIZER_UNLOCKED;
-static bool monitor_started;
 
 static void client_event_cb(const usb_host_client_event_msg_t *event, void *arg)
 {
@@ -77,13 +76,6 @@ static void monitor_task(void *arg);
 
 esp_err_t usb_init(void)
 {
-    if (client != NULL) {
-        return ESP_OK;
-    }
-
-    memset(drivers, 0, sizeof(drivers));
-    memset(active_devices, 0, sizeof(active_devices));
-
     client_events = xQueueCreate(USB_CLIENT_EVENT_QUEUE_LEN, sizeof(usb_host_client_event_msg_t));
     if (client_events == NULL) {
         return ESP_ERR_NO_MEM;
@@ -103,10 +95,11 @@ esp_err_t usb_init(void)
     usb_host_client_config_t client_config = {
         .is_synchronous = false,
         .max_num_event_msg = USB_CLIENT_EVENT_QUEUE_LEN,
-        .async = {
-            .client_event_callback = client_event_cb,
-            .callback_arg = NULL,
-        },
+        .async =
+            {
+                .client_event_callback = client_event_cb,
+                .callback_arg = NULL,
+            },
     };
     err = usb_host_client_register(&client_config, &client);
     if (err != ESP_OK) {
@@ -117,12 +110,19 @@ esp_err_t usb_init(void)
     }
 
     TaskHandle_t lib_task_handle = NULL;
-    if (xTaskCreate(lib_task, "usb_lib", USB_LIB_TASK_STACK, NULL, USB_LIB_TASK_PRIORITY, &lib_task_handle) != pdPASS) {
+    if (xTaskCreate(lib_task,
+                    "usb_lib",
+                    USB_LIB_TASK_STACK,
+                    NULL,
+                    USB_LIB_TASK_PRIORITY,
+                    &lib_task_handle) != pdPASS) {
         err = ESP_ERR_NO_MEM;
         goto fail_client;
     }
 
-    if (xTaskCreate(pump_task, "usb_pump", USB_PUMP_TASK_STACK, NULL, USB_PUMP_TASK_PRIORITY, NULL) != pdPASS) {
+    if (xTaskCreate(
+            pump_task, "usb_pump", USB_PUMP_TASK_STACK, NULL, USB_PUMP_TASK_PRIORITY, NULL) !=
+        pdPASS) {
         vTaskDelete(lib_task_handle);
         err = ESP_ERR_NO_MEM;
         goto fail_client;
@@ -141,7 +141,8 @@ fail_client:
 
 esp_err_t usb_driver_register(const usb_driver_config_t *config, usb_driver_t **out_driver)
 {
-    if (config == NULL || config->on_new_dev == NULL || config->name == NULL || out_driver == NULL) {
+    if (config == NULL || config->on_new_dev == NULL || config->name == NULL ||
+        out_driver == NULL) {
         return ESP_ERR_INVALID_ARG;
     }
     *out_driver = NULL;
@@ -151,8 +152,7 @@ esp_err_t usb_driver_register(const usb_driver_config_t *config, usb_driver_t **
     taskENTER_CRITICAL(&driver_mux);
 
     for (size_t i = 0; i < USB_DRIVER_MAX; i++) {
-        if (drivers[i].used &&
-            drivers[i].config.vid == config->vid &&
+        if (drivers[i].used && drivers[i].config.vid == config->vid &&
             drivers[i].config.pid == config->pid) {
             result = ESP_ERR_INVALID_STATE;
             goto out;
@@ -176,24 +176,19 @@ out:
 
 esp_err_t usb_start_monitor(void)
 {
-    if (monitor_started) {
-        return ESP_OK;
-    }
     if (client == NULL || client_events == NULL) {
         return ESP_ERR_INVALID_STATE;
     }
 
-    if (xTaskCreate(
-            monitor_task,
-            "usb_monitor",
-            USB_MONITOR_TASK_STACK,
-            NULL,
-            USB_MONITOR_TASK_PRIORITY,
-            NULL) != pdPASS) {
+    if (xTaskCreate(monitor_task,
+                    "usb_monitor",
+                    USB_MONITOR_TASK_STACK,
+                    NULL,
+                    USB_MONITOR_TASK_PRIORITY,
+                    NULL) != pdPASS) {
         return ESP_ERR_NO_MEM;
     }
 
-    monitor_started = true;
     return ESP_OK;
 }
 
@@ -204,8 +199,7 @@ static usb_driver_t *find_driver(const usb_device_desc_t *desc)
     taskENTER_CRITICAL(&driver_mux);
 
     for (size_t i = 0; i < USB_DRIVER_MAX; i++) {
-        if (drivers[i].used &&
-            drivers[i].config.vid == desc->idVendor &&
+        if (drivers[i].used && drivers[i].config.vid == desc->idVendor &&
             drivers[i].config.pid == desc->idProduct) {
             driver = &drivers[i];
             break;
@@ -253,7 +247,11 @@ static void handle_new_device(uint8_t address)
         return;
     }
 
-    ESP_LOGI(TAG, "device connected: addr=%u vid=0x%04x pid=0x%04x", address, desc->idVendor, desc->idProduct);
+    ESP_LOGI(TAG,
+             "device connected: addr=%u vid=0x%04x pid=0x%04x",
+             address,
+             desc->idVendor,
+             desc->idProduct);
 
     usb_driver_t *driver = find_driver(desc);
     if (driver == NULL) {

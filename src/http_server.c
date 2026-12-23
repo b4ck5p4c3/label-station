@@ -1,16 +1,16 @@
 #include "http_server.h"
 
-#include <stdbool.h>
+#include "assets.h"
+#include "brother_pt_2430pc.h"
+#include "xprinter_365b.h"
+
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
 #include <strings.h>
 
-#include "assets.h"
-#include "esp_http_server.h"
-#include "esp_log.h"
-#include "brother_pt_2430pc.h"
-#include "xprinter_365b.h"
+#include <esp_http_server.h>
+#include <esp_log.h>
 
 #define HTTP_SERVER_PORT 80
 #define HTTP_SERVER_RECV_RETRIES 3
@@ -33,7 +33,8 @@ static bool content_type_matches(const char *value, const char *expected)
     while (value < end && (*value == ' ' || *value == '\t')) {
         value++;
     }
-    while (end > value && (end[-1] == ' ' || end[-1] == '\t' || end[-1] == '\r' || end[-1] == '\n')) {
+    while (end > value &&
+           (end[-1] == ' ' || end[-1] == '\t' || end[-1] == '\r' || end[-1] == '\n')) {
         end--;
     }
 
@@ -165,11 +166,7 @@ static query_result_t query_uint(const char *query, const char *key, uint32_t ma
     return QUERY_VALID;
 }
 
-static esp_err_t apply_bool_param(
-    const char *query,
-    const char *key,
-    bool *target,
-    bool *changed)
+static esp_err_t apply_bool_param(const char *query, const char *key, bool *target, bool *changed)
 {
     bool value = false;
     query_result_t result = query_bool(query, key, &value);
@@ -178,19 +175,13 @@ static esp_err_t apply_bool_param(
     }
     if (result == QUERY_VALID) {
         *target = value;
-        if (changed != NULL) {
-            *changed = true;
-        }
+        *changed = true;
     }
     return ESP_OK;
 }
 
 static esp_err_t apply_uint_param(
-    const char *query,
-    const char *key,
-    uint32_t max,
-    uint32_t *target,
-    bool *changed)
+    const char *query, const char *key, uint32_t max, uint32_t *target, bool *changed)
 {
     uint32_t value = 0;
     query_result_t result = query_uint(query, key, max, &value);
@@ -199,9 +190,7 @@ static esp_err_t apply_uint_param(
     }
     if (result == QUERY_VALID) {
         *target = value;
-        if (changed != NULL) {
-            *changed = true;
-        }
+        *changed = true;
     }
     return ESP_OK;
 }
@@ -212,16 +201,16 @@ static esp_err_t xprinter_tspl_handler(httpd_req_t *req)
 {
     char content_type[64];
 
-    if (httpd_req_get_hdr_value_str(req, "content-type", content_type, sizeof(content_type)) != ESP_OK) {
+    if (httpd_req_get_hdr_value_str(req, "content-type", content_type, sizeof(content_type)) !=
+        ESP_OK) {
         content_type[0] = '\0';
     }
 
-    ESP_LOGI(
-        TAG,
-        "POST %s len=%u content-type='%s'",
-        req->uri,
-        (unsigned)req->content_len,
-        content_type);
+    ESP_LOGI(TAG,
+             "POST %s len=%u content-type='%s'",
+             req->uri,
+             (unsigned)req->content_len,
+             content_type);
 
     if (!content_type_matches(content_type, "application/tspl")) {
         ESP_LOGW(TAG, "unsupported content-type, expected application/tspl");
@@ -238,46 +227,40 @@ static esp_err_t xprinter_tspl_handler(httpd_req_t *req)
 
     esp_err_t recv_err = recv_request_body(req, xprinter_buffer, req->content_len);
     if (recv_err != ESP_OK) {
-        return send_status(
-            req,
-            recv_err == ESP_ERR_TIMEOUT ? "408 Request Timeout" : "400 Bad Request");
+        return send_status(req,
+                           recv_err == ESP_ERR_TIMEOUT ? "408 Request Timeout" : "400 Bad Request");
     }
 
     size_t response_length = 0;
-    esp_err_t send_err = xp_send(
-        xprinter_buffer,
-        req->content_len,
-        xprinter_buffer,
-        sizeof(xprinter_buffer),
-        &response_length);
+    esp_err_t send_err = xp_send(xprinter_buffer,
+                                 req->content_len,
+                                 xprinter_buffer,
+                                 sizeof(xprinter_buffer),
+                                 &response_length);
 
     if (send_err != ESP_OK) {
         ESP_LOGW(TAG, "xp_send failed: %s", esp_err_to_name(send_err));
         return send_driver_error(req, send_err);
     }
 
-    ESP_LOGI(
-        TAG,
-        "forwarded %u bytes, response %u bytes",
-        (unsigned)req->content_len,
-        (unsigned)response_length);
+    ESP_LOGI(TAG,
+             "forwarded %u bytes, response %u bytes",
+             (unsigned)req->content_len,
+             (unsigned)response_length);
 
     httpd_resp_set_status(req, HTTPD_200);
     httpd_resp_set_type(req, "application/octet-stream");
 
     return httpd_resp_send(
-        req,
-        response_length > 0 ? (const char *)xprinter_buffer : NULL,
-        (ssize_t)response_length);
+        req, response_length > 0 ? (const char *)xprinter_buffer : NULL, (ssize_t)response_length);
 }
 
-// ---------------------------------------- peetouch handlers ----------------------------------------
+// --------------------------------------- peetouch handlers ---------------------------------------
 
 static esp_err_t parse_print_query(const char *query, pt_print_options_t *options)
 {
     memset(options, 0, sizeof(*options));
     options->cut = true;
-    options->auto_cut = true;
     options->no_chain = true;
 
     bool changed = false;
@@ -308,7 +291,12 @@ static esp_err_t parse_print_query(const char *query, pt_print_options_t *option
     }
 
     const char *advanced_names[] = {
-        "draft", "half_cut", "no_chain", "special_tape", "high_res", "no_clearing",
+        "draft",
+        "half_cut",
+        "no_chain",
+        "special_tape",
+        "high_res",
+        "no_clearing",
     };
     bool *advanced_values[] = {
         &options->draft,
@@ -393,10 +381,20 @@ static esp_err_t parse_settings_query(const char *query, pt_settings_t *settings
     bool high_res = false;
     bool no_clearing = false;
     const char *advanced_names[] = {
-        "draft", "half_cut", "no_chain", "special_tape", "high_res", "no_clearing",
+        "draft",
+        "half_cut",
+        "no_chain",
+        "special_tape",
+        "high_res",
+        "no_clearing",
     };
     bool *advanced_values[] = {
-        &draft, &half_cut, &no_chain, &special_tape, &high_res, &no_clearing,
+        &draft,
+        &half_cut,
+        &no_chain,
+        &special_tape,
+        &high_res,
+        &no_clearing,
     };
     for (size_t i = 0; i < sizeof(advanced_names) / sizeof(advanced_names[0]); i++) {
         changed = false;
@@ -409,13 +407,8 @@ static esp_err_t parse_settings_query(const char *query, pt_settings_t *settings
             settings->has_advanced = true;
         }
     }
-    settings->advanced =
-        (draft ? 0x01 : 0) |
-        (half_cut ? 0x04 : 0) |
-        (no_chain ? 0x08 : 0) |
-        (special_tape ? 0x10 : 0) |
-        (high_res ? 0x40 : 0) |
-        (no_clearing ? 0x80 : 0);
+    settings->advanced = (draft ? 0x01 : 0) | (half_cut ? 0x04 : 0) | (no_chain ? 0x08 : 0) |
+        (special_tape ? 0x10 : 0) | (high_res ? 0x40 : 0) | (no_clearing ? 0x80 : 0);
 
     uint32_t value = 0;
     changed = false;
@@ -447,79 +440,87 @@ static esp_err_t parse_settings_query(const char *query, pt_settings_t *settings
     return any ? ESP_OK : ESP_ERR_INVALID_ARG;
 }
 
+static esp_err_t send_peetouch_json(httpd_req_t *req, const char *status)
+{
+    httpd_resp_set_status(req, status);
+    httpd_resp_set_type(req, "application/json");
+    return httpd_resp_sendstr(req, (const char *)peetouch_buffer);
+}
+
+static esp_err_t peetouch_send_disconnected(httpd_req_t *req)
+{
+    (void)snprintf((char *)peetouch_buffer,
+                   sizeof(peetouch_buffer),
+                   "{\"connected\":false,\"model\":\"PT-2430PC\"}");
+    return send_peetouch_json(req, "503 Service Unavailable");
+}
+
+static esp_err_t peetouch_send_status(httpd_req_t *req, const pt_status_t *status)
+{
+    char raw_hex[sizeof(status->raw) * 2 + 1];
+    for (size_t i = 0; i < sizeof(status->raw); i++) {
+        snprintf(raw_hex + i * 2, 3, "%02x", status->raw[i]);
+    }
+
+    (void)snprintf((char *)peetouch_buffer,
+                   sizeof(peetouch_buffer),
+                   "{\"connected\":true,\"model\":\"PT-2430PC\",\"head_width_px\":%u,\"dpi\":%u,"
+                   "\"media_width_mm\":%u,\"printable_width_px\":%u,\"media_type\":%u,\"error\":%u,"
+                   "\"mode\":%u,\"density\":%u,\"media_length\":%u,\"status_type\":%u,"
+                   "\"phase_type\":%u,\"phase_number\":%u,\"notification_number\":%u,"
+                   "\"tape_color\":%u,\"text_color\":%u,\"hw_setting\":%u,\"raw\":\"%s\"}",
+                   (unsigned)PT_HEAD_WIDTH_PX,
+                   (unsigned)PT_DPI,
+                   (unsigned)status->media_width_mm,
+                   (unsigned)pt_printable_width_px(status->media_width_mm),
+                   (unsigned)status->media_type,
+                   (unsigned)status->error,
+                   (unsigned)status->mode,
+                   (unsigned)status->density,
+                   (unsigned)status->media_length,
+                   (unsigned)status->status_type,
+                   (unsigned)status->phase_type,
+                   (unsigned)status->phase_number,
+                   (unsigned)status->notification_number,
+                   (unsigned)status->tape_color,
+                   (unsigned)status->text_color,
+                   (unsigned)status->hw_setting,
+                   raw_hex);
+
+    return send_peetouch_json(req, HTTPD_200);
+}
+
 static esp_err_t peetouch_status_handler(httpd_req_t *req)
 {
     pt_status_t status;
+
     esp_err_t err = pt_get_status(&status);
-    if (err != ESP_OK) {
-        ESP_LOGW(TAG, "pt_get_status failed: %s", esp_err_to_name(err));
-        if (err == ESP_ERR_INVALID_STATE) {
-            int written = snprintf(
-                (char *)peetouch_buffer,
-                sizeof(peetouch_buffer),
-                "{\"connected\":false,\"model\":\"PT-2430PC\"}");
-            if (written < 0 || (size_t)written >= sizeof(peetouch_buffer)) {
-                return send_status(req, "500 Internal Server Error");
-            }
-            httpd_resp_set_status(req, "503 Service Unavailable");
-            httpd_resp_set_type(req, "application/json");
-            return httpd_resp_sendstr(req, (const char *)peetouch_buffer);
-        }
+    if (err == ESP_OK) {
+        return peetouch_send_status(req, &status);
+    }
+
+    ESP_LOGW(TAG, "pt_get_status failed: %s", esp_err_to_name(err));
+
+    if (err == ESP_ERR_INVALID_STATE) {
+        return peetouch_send_disconnected(req);
+    } else {
         return send_driver_error(req, err);
     }
-
-    char raw_hex[sizeof(status.raw) * 2 + 1];
-    for (size_t i = 0; i < sizeof(status.raw); i++) {
-        snprintf(raw_hex + i * 2, 3, "%02x", status.raw[i]);
-    }
-
-    int written = snprintf(
-        (char *)peetouch_buffer,
-        sizeof(peetouch_buffer),
-        "{\"connected\":true,\"model\":\"PT-2430PC\",\"head_width_px\":%u,\"dpi\":%u,"
-        "\"media_width_mm\":%u,\"printable_width_px\":%u,\"media_type\":%u,\"error\":%u,"
-        "\"mode\":%u,\"density\":%u,\"media_length\":%u,\"status_type\":%u,"
-        "\"phase_type\":%u,\"phase_number\":%u,\"notification_number\":%u,"
-        "\"tape_color\":%u,\"text_color\":%u,\"hw_setting\":%u,\"raw\":\"%s\"}",
-        (unsigned)PT_HEAD_WIDTH_PX,
-        (unsigned)PT_DPI,
-        (unsigned)status.media_width_mm,
-        (unsigned)pt_printable_width_px(status.media_width_mm),
-        (unsigned)status.media_type,
-        (unsigned)status.error,
-        (unsigned)status.mode,
-        (unsigned)status.density,
-        (unsigned)status.media_length,
-        (unsigned)status.status_type,
-        (unsigned)status.phase_type,
-        (unsigned)status.phase_number,
-        (unsigned)status.notification_number,
-        (unsigned)status.tape_color,
-        (unsigned)status.text_color,
-        (unsigned)status.hw_setting,
-        raw_hex);
-    if (written < 0 || (size_t)written >= sizeof(peetouch_buffer)) {
-        return send_status(req, "500 Internal Server Error");
-    }
-
-    httpd_resp_set_status(req, HTTPD_200);
-    httpd_resp_set_type(req, "application/json");
-    return httpd_resp_sendstr(req, (const char *)peetouch_buffer);
 }
 
 static esp_err_t peetouch_print_handler(httpd_req_t *req)
 {
     char content_type[64];
-    if (httpd_req_get_hdr_value_str(req, "content-type", content_type, sizeof(content_type)) != ESP_OK) {
+    if (httpd_req_get_hdr_value_str(req, "content-type", content_type, sizeof(content_type)) !=
+        ESP_OK) {
         content_type[0] = '\0';
     }
 
-    ESP_LOGI(
-        TAG,
-        "POST %s len=%u content-type='%s'",
-        req->uri,
-        (unsigned)req->content_len,
-        content_type);
+    ESP_LOGI(TAG,
+             "POST %s len=%u content-type='%s'",
+             req->uri,
+             (unsigned)req->content_len,
+             content_type);
 
     if (!content_type_matches(content_type, "application/octet-stream")) {
         ESP_LOGW(TAG, "unsupported content-type, expected application/octet-stream");
@@ -536,7 +537,8 @@ static esp_err_t peetouch_print_handler(httpd_req_t *req)
     char query[256];
     esp_err_t err = get_query_string(req, query, sizeof(query));
     if (err != ESP_OK) {
-        return send_status(req, err == ESP_ERR_INVALID_SIZE ? "414 URI Too Long" : "400 Bad Request");
+        return send_status(req,
+                           err == ESP_ERR_INVALID_SIZE ? "414 URI Too Long" : "400 Bad Request");
     }
 
     uint32_t width_value = 0;
@@ -565,9 +567,8 @@ static esp_err_t peetouch_print_handler(httpd_req_t *req)
 
     esp_err_t recv_err = recv_request_body(req, peetouch_buffer, req->content_len);
     if (recv_err != ESP_OK) {
-        return send_status(
-            req,
-            recv_err == ESP_ERR_TIMEOUT ? "408 Request Timeout" : "400 Bad Request");
+        return send_status(req,
+                           recv_err == ESP_ERR_TIMEOUT ? "408 Request Timeout" : "400 Bad Request");
     }
 
     const uint8_t *pixels = peetouch_buffer;
@@ -577,16 +578,12 @@ static esp_err_t peetouch_print_handler(httpd_req_t *req)
         return send_driver_error(req, err);
     }
 
-    int written = snprintf(
-        (char *)peetouch_buffer,
-        sizeof(peetouch_buffer),
-        "{\"printed\":true,\"width_px\":%u,\"height_px\":%u,\"cut\":%s}",
-        (unsigned)width_px,
-        (unsigned)height_px,
-        options.cut ? "true" : "false");
-    if (written < 0 || (size_t)written >= sizeof(peetouch_buffer)) {
-        return send_status(req, "500 Internal Server Error");
-    }
+    (void)snprintf((char *)peetouch_buffer,
+                   sizeof(peetouch_buffer),
+                   "{\"printed\":true,\"width_px\":%u,\"height_px\":%u,\"cut\":%s}",
+                   (unsigned)width_px,
+                   (unsigned)height_px,
+                   options.cut ? "true" : "false");
 
     httpd_resp_set_status(req, HTTPD_200);
     httpd_resp_set_type(req, "application/json");
@@ -596,19 +593,18 @@ static esp_err_t peetouch_print_handler(httpd_req_t *req)
 static esp_err_t peetouch_raw_handler(httpd_req_t *req)
 {
     char content_type[64];
-    if (httpd_req_get_hdr_value_str(req, "content-type", content_type, sizeof(content_type)) != ESP_OK) {
+    if (httpd_req_get_hdr_value_str(req, "content-type", content_type, sizeof(content_type)) !=
+        ESP_OK) {
         content_type[0] = '\0';
     }
 
-    ESP_LOGI(
-        TAG,
-        "POST %s len=%u content-type='%s'",
-        req->uri,
-        (unsigned)req->content_len,
-        content_type);
+    ESP_LOGI(TAG,
+             "POST %s len=%u content-type='%s'",
+             req->uri,
+             (unsigned)req->content_len,
+             content_type);
 
-    if (!content_type_matches(content_type, "application/octet-stream") &&
-        !content_type_matches(content_type, "application/x-peetouch")) {
+    if (!content_type_matches(content_type, "application/octet-stream")) {
         ESP_LOGW(TAG, "unsupported content-type, expected application/octet-stream");
         return send_status(req, "415 Unsupported Media Type");
     }
@@ -622,35 +618,30 @@ static esp_err_t peetouch_raw_handler(httpd_req_t *req)
 
     esp_err_t recv_err = recv_request_body(req, peetouch_buffer, req->content_len);
     if (recv_err != ESP_OK) {
-        return send_status(
-            req,
-            recv_err == ESP_ERR_TIMEOUT ? "408 Request Timeout" : "400 Bad Request");
+        return send_status(req,
+                           recv_err == ESP_ERR_TIMEOUT ? "408 Request Timeout" : "400 Bad Request");
     }
 
     size_t response_length = 0;
-    esp_err_t send_err = pt_send(
-        peetouch_buffer,
-        req->content_len,
-        peetouch_buffer,
-        sizeof(peetouch_buffer),
-        &response_length);
+    esp_err_t send_err = pt_send(peetouch_buffer,
+                                 req->content_len,
+                                 peetouch_buffer,
+                                 sizeof(peetouch_buffer),
+                                 &response_length);
     if (send_err != ESP_OK) {
         ESP_LOGW(TAG, "pt_send failed: %s", esp_err_to_name(send_err));
         return send_driver_error(req, send_err);
     }
 
-    ESP_LOGI(
-        TAG,
-        "forwarded %u bytes, response %u bytes",
-        (unsigned)req->content_len,
-        (unsigned)response_length);
+    ESP_LOGI(TAG,
+             "forwarded %u bytes, response %u bytes",
+             (unsigned)req->content_len,
+             (unsigned)response_length);
 
     httpd_resp_set_status(req, HTTPD_200);
     httpd_resp_set_type(req, "application/octet-stream");
     return httpd_resp_send(
-        req,
-        response_length > 0 ? (const char *)peetouch_buffer : NULL,
-        (ssize_t)response_length);
+        req, response_length > 0 ? (const char *)peetouch_buffer : NULL, (ssize_t)response_length);
 }
 
 static esp_err_t peetouch_settings_handler(httpd_req_t *req)
@@ -658,7 +649,8 @@ static esp_err_t peetouch_settings_handler(httpd_req_t *req)
     char query[256];
     esp_err_t err = get_query_string(req, query, sizeof(query));
     if (err != ESP_OK) {
-        return send_status(req, err == ESP_ERR_INVALID_SIZE ? "414 URI Too Long" : "400 Bad Request");
+        return send_status(req,
+                           err == ESP_ERR_INVALID_SIZE ? "414 URI Too Long" : "400 Bad Request");
     }
 
     pt_settings_t settings;

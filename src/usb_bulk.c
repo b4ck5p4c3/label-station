@@ -1,43 +1,34 @@
 #include "usb_bulk.h"
 
+#include "hardware.h"
+
 #include <string.h>
 
-#include "esp_log.h"
-#include "hardware.h"
-#include "usb/usb_host.h"
+#include <esp_log.h>
+#include <usb/usb_host.h>
 
 static const char *TAG = "usb_bulk";
 
 static void out_transfer_cb(usb_transfer_t *transfer)
 {
     usb_bulk_device_t *dev = transfer->context;
-    if (dev != NULL && dev->out_done != NULL) {
-        xSemaphoreGive(dev->out_done);
-    }
+    xSemaphoreGive(dev->out_done);
 }
 
 static void in_transfer_cb(usb_transfer_t *transfer)
 {
     usb_bulk_device_t *dev = transfer->context;
-    if (dev != NULL && dev->in_done != NULL) {
-        xSemaphoreGive(dev->in_done);
-    }
+    xSemaphoreGive(dev->in_done);
 }
 
 static void ctrl_transfer_cb(usb_transfer_t *transfer)
 {
     usb_bulk_device_t *dev = transfer->context;
-    if (dev != NULL && dev->ctrl_done != NULL) {
-        xSemaphoreGive(dev->ctrl_done);
-    }
+    xSemaphoreGive(dev->ctrl_done);
 }
 
 static bool clear_endpoint_halt(usb_bulk_device_t *dev, uint8_t endpoint)
 {
-    if (dev->client == NULL || dev->ctrl_transfer == NULL || dev->ctrl_done == NULL) {
-        return false;
-    }
-
     usb_transfer_t *transfer = dev->ctrl_transfer;
     usb_setup_packet_t *setup = (usb_setup_packet_t *)transfer->data_buffer;
     USB_SETUP_PACKET_INIT_CLEAR_EP_FEATURE(setup, endpoint, ENDPOINT_HALT);
@@ -51,7 +42,8 @@ static bool clear_endpoint_halt(usb_bulk_device_t *dev, uint8_t endpoint)
     xSemaphoreTake(dev->ctrl_done, 0);
     esp_err_t err = usb_host_transfer_submit_control(dev->client, transfer);
     if (err != ESP_OK) {
-        ESP_LOGW(TAG, "endpoint 0x%02x clear halt submit failed: %s", endpoint, esp_err_to_name(err));
+        ESP_LOGW(
+            TAG, "endpoint 0x%02x clear halt submit failed: %s", endpoint, esp_err_to_name(err));
         return false;
     }
 
@@ -82,7 +74,8 @@ static void recover_endpoint(usb_bulk_device_t *dev, uint8_t endpoint)
     if (clear_endpoint_halt(dev, endpoint)) {
         err = usb_host_endpoint_reset_data_toggle(dev->device, endpoint);
         if (err != ESP_OK) {
-            ESP_LOGW(TAG, "endpoint 0x%02x toggle reset failed: %s", endpoint, esp_err_to_name(err));
+            ESP_LOGW(
+                TAG, "endpoint 0x%02x toggle reset failed: %s", endpoint, esp_err_to_name(err));
         }
     }
 
@@ -92,11 +85,10 @@ static void recover_endpoint(usb_bulk_device_t *dev, uint8_t endpoint)
     }
 }
 
-static bool cancel_transfer(
-    usb_bulk_device_t *dev,
-    uint8_t endpoint,
-    SemaphoreHandle_t done,
-    bool *in_flight)
+static bool cancel_transfer(usb_bulk_device_t *dev,
+                            uint8_t endpoint,
+                            SemaphoreHandle_t done,
+                            bool *in_flight)
 {
     if (!*in_flight) {
         return true;
@@ -121,7 +113,10 @@ static bool cancel_transfer(
         if (clear_endpoint_halt(dev, endpoint)) {
             esp_err_t toggle_err = usb_host_endpoint_reset_data_toggle(dev->device, endpoint);
             if (toggle_err != ESP_OK) {
-                ESP_LOGW(TAG, "endpoint 0x%02x toggle reset failed: %s", endpoint, esp_err_to_name(toggle_err));
+                ESP_LOGW(TAG,
+                         "endpoint 0x%02x toggle reset failed: %s",
+                         endpoint,
+                         esp_err_to_name(toggle_err));
             }
         }
         esp_err_t clear_err = usb_host_endpoint_clear(dev->device, endpoint);
@@ -136,12 +131,6 @@ static bool cancel_transfer(
 
 static esp_err_t bulk_write_chunk(usb_bulk_device_t *dev, const void *data, size_t length)
 {
-    if (length == 0 || length > USB_CHUNK_SIZE) {
-        return ESP_ERR_INVALID_SIZE;
-    }
-    if (data == NULL) {
-        return ESP_ERR_INVALID_ARG;
-    }
     if (dev->out_in_flight) {
         return ESP_ERR_INVALID_STATE;
     }
@@ -175,12 +164,11 @@ static esp_err_t bulk_write_chunk(usb_bulk_device_t *dev, const void *data, size
 
     if (transfer->status != USB_TRANSFER_STATUS_COMPLETED ||
         transfer->actual_num_bytes != (int)length) {
-        ESP_LOGE(
-            TAG,
-            "OUT transfer failed: status=%d actual=%d expected=%u",
-            transfer->status,
-            transfer->actual_num_bytes,
-            (unsigned)length);
+        ESP_LOGE(TAG,
+                 "OUT transfer failed: status=%d actual=%d expected=%u",
+                 transfer->status,
+                 transfer->actual_num_bytes,
+                 (unsigned)length);
         if (transfer->status == USB_TRANSFER_STATUS_STALL) {
             recover_endpoint(dev, dev->ep_out);
         }
@@ -190,11 +178,10 @@ static esp_err_t bulk_write_chunk(usb_bulk_device_t *dev, const void *data, size
     return ESP_OK;
 }
 
-esp_err_t usb_bulk_open(
-    usb_bulk_device_t *dev,
-    usb_host_client_handle_t client,
-    usb_device_handle_t device,
-    uint8_t interface_num)
+esp_err_t usb_bulk_open(usb_bulk_device_t *dev,
+                        usb_host_client_handle_t client,
+                        usb_device_handle_t device,
+                        uint8_t interface_num)
 {
     if (dev == NULL || client == NULL || device == NULL) {
         return ESP_ERR_INVALID_ARG;
@@ -220,7 +207,8 @@ esp_err_t usb_bulk_open(
         goto fail;
     }
 
-    interface_desc = usb_parse_interface_descriptor(config_desc, interface_num, 0, &interface_offset);
+    interface_desc =
+        usb_parse_interface_descriptor(config_desc, interface_num, 0, &interface_offset);
     if (interface_desc == NULL) {
         err = ESP_ERR_NOT_FOUND;
         goto fail;
@@ -228,14 +216,15 @@ esp_err_t usb_bulk_open(
 
     for (int i = 0; i < interface_desc->bNumEndpoints; i++) {
         int offset = interface_offset;
-        const usb_ep_desc_t *ep =
-            usb_parse_endpoint_descriptor_by_index(interface_desc, i, config_desc->wTotalLength, &offset);
+        const usb_ep_desc_t *ep = usb_parse_endpoint_descriptor_by_index(
+            interface_desc, i, config_desc->wTotalLength, &offset);
         if (ep == NULL) {
             err = ESP_ERR_INVALID_RESPONSE;
             goto fail;
         }
 
-        bool is_bulk = (ep->bmAttributes & USB_BM_ATTRIBUTES_XFERTYPE_MASK) == USB_BM_ATTRIBUTES_XFER_BULK;
+        bool is_bulk =
+            (ep->bmAttributes & USB_BM_ATTRIBUTES_XFERTYPE_MASK) == USB_BM_ATTRIBUTES_XFER_BULK;
         if (!is_bulk) {
             continue;
         }
@@ -254,10 +243,7 @@ esp_err_t usb_bulk_open(
     }
 
     err = usb_host_interface_claim(
-        client,
-        device,
-        interface_desc->bInterfaceNumber,
-        interface_desc->bAlternateSetting);
+        client, device, interface_desc->bInterfaceNumber, interface_desc->bAlternateSetting);
     if (err != ESP_OK) {
         goto fail;
     }
@@ -302,8 +288,6 @@ esp_err_t usb_bulk_open(
     dev->in_done = in_done;
     dev->ctrl_done = ctrl_done;
     dev->open = true;
-    dev->out_in_flight = false;
-    dev->in_in_flight = false;
     return ESP_OK;
 
 fail:
@@ -365,7 +349,7 @@ bool usb_bulk_close(usb_bulk_device_t *dev, bool release_interface)
         vSemaphoreDelete(dev->ctrl_done);
     }
 
-    if (release_interface && dev->interface_claimed && dev->client != NULL && dev->device != NULL) {
+    if (release_interface && dev->interface_claimed) {
         esp_err_t err = usb_host_interface_release(dev->client, dev->device, dev->interface_num);
         if (err != ESP_OK) {
             ESP_LOGW(TAG, "interface release failed: %s", esp_err_to_name(err));
@@ -378,12 +362,8 @@ bool usb_bulk_close(usb_bulk_device_t *dev, bool release_interface)
 
 bool usb_bulk_is_open(const usb_bulk_device_t *dev)
 {
-    return dev != NULL &&
-        dev->open &&
-        dev->device != NULL &&
-        dev->out_transfer != NULL &&
-        dev->out_done != NULL &&
-        dev->ep_out != 0;
+    return dev != NULL && dev->open && dev->device != NULL && dev->out_transfer != NULL &&
+        dev->out_done != NULL && dev->ep_out != 0;
 }
 
 esp_err_t usb_bulk_write(usb_bulk_device_t *dev, const void *data, size_t length)
@@ -415,11 +395,7 @@ esp_err_t usb_bulk_write(usb_bulk_device_t *dev, const void *data, size_t length
 }
 
 esp_err_t usb_bulk_read(
-    usb_bulk_device_t *dev,
-    void *buffer,
-    size_t capacity,
-    uint32_t timeout_ms,
-    size_t *length)
+    usb_bulk_device_t *dev, void *buffer, size_t capacity, uint32_t timeout_ms, size_t *length)
 {
     if (length == NULL) {
         return ESP_ERR_INVALID_ARG;
@@ -431,11 +407,10 @@ esp_err_t usb_bulk_read(
     if (!usb_bulk_is_open(dev)) {
         return ESP_ERR_INVALID_STATE;
     }
-    if (dev->ep_in == 0 || dev->in_transfer == NULL || dev->in_done == NULL) {
+    if (dev->ep_in == 0) {
         return ESP_ERR_NOT_SUPPORTED;
     }
-    if (capacity == 0 ||
-        (dev->ep_in_max_packet > 0 && capacity < dev->ep_in_max_packet)) {
+    if (capacity == 0 || (dev->ep_in_max_packet > 0 && capacity < dev->ep_in_max_packet)) {
         return ESP_ERR_INVALID_SIZE;
     }
     if (dev->in_in_flight) {
@@ -496,7 +471,7 @@ esp_err_t usb_bulk_read_start(usb_bulk_device_t *dev)
     if (!usb_bulk_is_open(dev)) {
         return ESP_ERR_INVALID_STATE;
     }
-    if (dev->ep_in == 0 || dev->in_transfer == NULL || dev->in_done == NULL) {
+    if (dev->ep_in == 0) {
         return ESP_ERR_NOT_SUPPORTED;
     }
     if (dev->in_in_flight) {
@@ -506,8 +481,7 @@ esp_err_t usb_bulk_read_start(usb_bulk_device_t *dev)
     usb_transfer_t *transfer = dev->in_transfer;
     transfer->device_handle = dev->device;
     transfer->bEndpointAddress = dev->ep_in;
-    transfer->num_bytes =
-        dev->ep_in_max_packet > 0 ? dev->ep_in_max_packet : USB_CHUNK_SIZE;
+    transfer->num_bytes = dev->ep_in_max_packet > 0 ? dev->ep_in_max_packet : USB_CHUNK_SIZE;
     transfer->flags = 0;
     transfer->callback = in_transfer_cb;
     transfer->context = dev;
@@ -527,11 +501,7 @@ esp_err_t usb_bulk_read_start(usb_bulk_device_t *dev)
 }
 
 esp_err_t usb_bulk_read_poll(
-    usb_bulk_device_t *dev,
-    void *buffer,
-    size_t capacity,
-    uint32_t timeout_ms,
-    size_t *length)
+    usb_bulk_device_t *dev, void *buffer, size_t capacity, uint32_t timeout_ms, size_t *length)
 {
     if (length == NULL) {
         return ESP_ERR_INVALID_ARG;
@@ -543,8 +513,7 @@ esp_err_t usb_bulk_read_poll(
     if (!usb_bulk_is_open(dev)) {
         return ESP_ERR_INVALID_STATE;
     }
-    if (capacity == 0 ||
-        (dev->ep_in_max_packet > 0 && capacity < dev->ep_in_max_packet)) {
+    if (capacity == 0 || (dev->ep_in_max_packet > 0 && capacity < dev->ep_in_max_packet)) {
         return ESP_ERR_INVALID_SIZE;
     }
 

@@ -1,10 +1,11 @@
 #include "led.h"
 
-#include "esp_log.h"
-#include "freertos/FreeRTOS.h"
-#include "freertos/semphr.h"
 #include "hardware.h"
-#include "led_strip.h"
+
+#include <esp_log.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/semphr.h>
+#include <led_strip.h>
 
 static const char *TAG = "led";
 
@@ -15,10 +16,6 @@ static uint8_t brightness = 255;
 
 static void led_apply_locked(void)
 {
-    if (strip == NULL) {
-        return;
-    }
-
     uint32_t red = (uint32_t)rgb[0] * brightness / 255U;
     uint32_t green = (uint32_t)rgb[1] * brightness / 255U;
     uint32_t blue = (uint32_t)rgb[2] * brightness / 255U;
@@ -37,10 +34,6 @@ static void led_apply_locked(void)
 
 esp_err_t led_init(void)
 {
-    if (strip != NULL) {
-        return ESP_OK;
-    }
-
     mutex = xSemaphoreCreateMutex();
     if (mutex == NULL) {
         return ESP_ERR_NO_MEM;

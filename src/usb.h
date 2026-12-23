@@ -2,19 +2,16 @@
 
 #include <stdint.h>
 
-#include "esp_err.h"
-#include "usb/usb_host.h"
+#include <esp_err.h>
+#include <usb/usb_host.h>
 
 typedef struct usb_driver usb_driver_t;
 
-typedef esp_err_t (*usb_driver_new_dev_cb_t)(
-    usb_driver_t *driver,
-    usb_host_client_handle_t client,
-    usb_device_handle_t device);
+typedef esp_err_t (*usb_driver_new_dev_cb_t)(usb_driver_t *driver,
+                                             usb_host_client_handle_t client,
+                                             usb_device_handle_t device);
 
-typedef void (*usb_driver_dev_gone_cb_t)(
-    usb_driver_t *driver,
-    usb_device_handle_t device);
+typedef void (*usb_driver_dev_gone_cb_t)(usb_driver_t *driver, usb_device_handle_t device);
 
 typedef struct {
     uint16_t vid;

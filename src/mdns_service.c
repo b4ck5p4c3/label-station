@@ -1,8 +1,8 @@
 #include "mdns_service.h"
 
-#include "esp_log.h"
-#include "mdns.h"
-#include "sdkconfig.h"
+#include <esp_log.h>
+#include <mdns.h>
+#include <sdkconfig.h>
 
 #define MDNS_INSTANCE_NAME "LabelStation"
 #define MDNS_HTTP_PORT 80

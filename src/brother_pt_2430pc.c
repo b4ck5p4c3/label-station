@@ -1,15 +1,15 @@
 #include "brother_pt_2430pc.h"
 
-#include <stdbool.h>
-#include <string.h>
-
-#include "esp_log.h"
-#include "freertos/FreeRTOS.h"
-#include "freertos/semphr.h"
-#include "freertos/task.h"
 #include "hardware.h"
 #include "usb.h"
 #include "usb_bulk.h"
+
+#include <string.h>
+
+#include <esp_log.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/semphr.h>
+#include <freertos/task.h>
 
 #define PT_2430PC_VID 0x04f9
 #define PT_2430PC_PID 0x202d
@@ -76,17 +76,13 @@ static esp_err_t pt_write_locked(const uint8_t *data, size_t length)
     return usb_bulk_write(&pt.bulk, data, length);
 }
 
-static esp_err_t pt_read_chunks_locked(
-    uint8_t *buffer,
-    size_t capacity,
-    size_t wanted,
-    uint32_t first_timeout_ms,
-    uint32_t continue_timeout_ms,
-    size_t *out_length)
+static esp_err_t pt_read_chunks_locked(uint8_t *buffer,
+                                       size_t capacity,
+                                       size_t wanted,
+                                       uint32_t first_timeout_ms,
+                                       uint32_t continue_timeout_ms,
+                                       size_t *out_length)
 {
-    if (buffer == NULL || out_length == NULL || capacity == 0) {
-        return ESP_ERR_INVALID_ARG;
-    }
     if (!usb_bulk_is_open(&pt.bulk)) {
         return ESP_ERR_INVALID_STATE;
     }
@@ -107,9 +103,6 @@ static esp_err_t pt_read_chunks_locked(
     uint32_t phase_timeout_ms = first_timeout_ms;
 
     for (;;) {
-        if (*out_length >= capacity) {
-            break;
-        }
         if (wanted > 0 && *out_length >= wanted) {
             break;
         }
@@ -126,11 +119,7 @@ static esp_err_t pt_read_chunks_locked(
 
         size_t length = 0;
         esp_err_t err = usb_bulk_read(
-            &pt.bulk,
-            buffer + *out_length,
-            chunk,
-            phase_timeout_ms - elapsed_ms,
-            &length);
+            &pt.bulk, buffer + *out_length, chunk, phase_timeout_ms - elapsed_ms, &length);
 
         if (err == ESP_ERR_TIMEOUT) {
             return *out_length > 0 ? ESP_OK : ESP_ERR_TIMEOUT;
@@ -138,10 +127,6 @@ static esp_err_t pt_read_chunks_locked(
 
         if (err != ESP_OK) {
             return err;
-        }
-
-        if (length > chunk) {
-            length = chunk;
         }
 
         if (length == 0) {
@@ -159,9 +144,6 @@ static esp_err_t pt_read_chunks_locked(
 
 static esp_err_t pt_set_density_locked(uint8_t density)
 {
-    if (density < 1 || density > 5) {
-        return ESP_ERR_INVALID_ARG;
-    }
     const uint8_t cmd[] = {'\x1b', 'i', 'D', density};
     return pt_write_locked(cmd, sizeof(cmd));
 }
@@ -201,15 +183,14 @@ static esp_err_t pt_simple_command(const uint8_t *command, size_t length)
     return err;
 }
 
-esp_err_t pt_send(
-    const uint8_t *command,
-    size_t command_length,
-    uint8_t *response,
-    size_t response_capacity,
-    size_t *response_length)
+esp_err_t pt_send(const uint8_t *command,
+                  size_t command_length,
+                  uint8_t *response,
+                  size_t response_capacity,
+                  size_t *response_length)
 {
-    if (command == NULL || command_length == 0 ||
-        response == NULL || response_capacity == 0 || response_length == NULL) {
+    if (command == NULL || command_length == 0 || response == NULL || response_capacity == 0 ||
+        response_length == NULL) {
         return ESP_ERR_INVALID_ARG;
     }
 
@@ -231,20 +212,18 @@ esp_err_t pt_send(
     }
 
     size_t response_bytes = 0;
-    esp_err_t read_err = pt_read_chunks_locked(
-        response + *response_length,
-        response_capacity - *response_length,
-        0,
-        PT_RESPONSE_TIMEOUT_MS,
-        PT_RESPONSE_CONTINUE_TIMEOUT_MS,
-        &response_bytes);
+    esp_err_t read_err = pt_read_chunks_locked(response + *response_length,
+                                               response_capacity - *response_length,
+                                               0,
+                                               PT_RESPONSE_TIMEOUT_MS,
+                                               PT_RESPONSE_CONTINUE_TIMEOUT_MS,
+                                               &response_bytes);
 
     *response_length += response_bytes;
 
     if (read_err == ESP_ERR_TIMEOUT || read_err == ESP_ERR_NOT_SUPPORTED) {
         err = ESP_OK;
-    }
-    else if (read_err != ESP_OK) {
+    } else if (read_err != ESP_OK) {
         err = read_err;
     }
 
@@ -299,11 +278,7 @@ esp_err_t pt_stream_write(const uint8_t *data, size_t length)
     return pt_write_locked(data, length);
 }
 
-esp_err_t pt_stream_read(
-    uint8_t *buffer,
-    size_t capacity,
-    uint32_t timeout_ms,
-    size_t *length)
+esp_err_t pt_stream_read(uint8_t *buffer, size_t capacity, uint32_t timeout_ms, size_t *length)
 {
     if (!pt.stream_locked) {
         return ESP_ERR_INVALID_STATE;
@@ -331,26 +306,21 @@ static void parse_status(const uint8_t raw[PT_STATUS_LENGTH], pt_status_t *statu
     status->notification_number = raw[22];
     status->tape_color = raw[24];
     status->text_color = raw[25];
-    status->hw_setting =
-        (uint32_t)raw[26] |
-        ((uint32_t)raw[27] << 8) |
-        ((uint32_t)raw[28] << 16) |
+    status->hw_setting = (uint32_t)raw[26] | ((uint32_t)raw[27] << 8) | ((uint32_t)raw[28] << 16) |
         ((uint32_t)raw[29] << 24);
 }
 
 static esp_err_t pt_get_status_locked(pt_status_t *status)
 {
     uint8_t raw[PT_STATUS_BUFFER_LENGTH];
-    bool initialized = false;
     esp_err_t err = ESP_ERR_TIMEOUT;
 
     for (int attempt = 0; attempt < PT_STATUS_ATTEMPTS; attempt++) {
-        if (attempt == 1 && !initialized) {
+        if (attempt == 1) {
             err = pt_write_locked(cmd_init, sizeof(cmd_init));
             if (err != ESP_OK) {
                 return err;
             }
-            initialized = true;
         }
 
         err = pt_write_locked(cmd_status, sizeof(cmd_status));
@@ -359,21 +329,18 @@ static esp_err_t pt_get_status_locked(pt_status_t *status)
         }
 
         size_t length = 0;
-        esp_err_t read_err = pt_read_chunks_locked(
-            raw,
-            sizeof(raw),
-            PT_STATUS_LENGTH,
-            PT_STATUS_TIMEOUT_MS,
-            PT_RESPONSE_CONTINUE_TIMEOUT_MS,
-            &length);
+        esp_err_t read_err = pt_read_chunks_locked(raw,
+                                                   sizeof(raw),
+                                                   PT_STATUS_LENGTH,
+                                                   PT_STATUS_TIMEOUT_MS,
+                                                   PT_RESPONSE_CONTINUE_TIMEOUT_MS,
+                                                   &length);
 
         if (read_err == ESP_ERR_NOT_SUPPORTED) {
             return read_err;
         }
 
-        if (read_err == ESP_OK &&
-            length >= PT_STATUS_LENGTH &&
-            raw[0] == PT_STATUS_HEADER_0 &&
+        if (read_err == ESP_OK && length >= PT_STATUS_LENGTH && raw[0] == PT_STATUS_HEADER_0 &&
             raw[1] == PT_STATUS_HEADER_1) {
             parse_status(raw, status);
             return ESP_OK;
@@ -381,8 +348,7 @@ static esp_err_t pt_get_status_locked(pt_status_t *status)
 
         if (read_err == ESP_OK) {
             err = length == 0 ? ESP_ERR_TIMEOUT : ESP_ERR_INVALID_RESPONSE;
-        }
-        else {
+        } else {
             err = read_err;
         }
 
@@ -443,8 +409,8 @@ esp_err_t pt_apply_settings(const pt_settings_t *settings)
         return ESP_ERR_INVALID_ARG;
     }
 
-    if (!settings->has_density && !settings->has_mode &&
-        !settings->has_advanced && !settings->has_margin) {
+    if (!settings->has_density && !settings->has_mode && !settings->has_advanced &&
+        !settings->has_margin) {
         return ESP_ERR_INVALID_ARG;
     }
 
@@ -506,19 +472,24 @@ out:
 size_t pt_printable_width_px(uint8_t media_width_mm)
 {
     switch (media_width_mm) {
-    case 4:  return 24;
-    case 6:  return 32;
-    case 9:  return 50;
-    case 12: return 70;
-    case 18: return 112;
-    case 24: return 128;
-    default: return 0;
+    case 4:
+        return 24;
+    case 6:
+        return 32;
+    case 9:
+        return 50;
+    case 12:
+        return 70;
+    case 18:
+        return 112;
+    case 24:
+        return 128;
+    default:
+        return 0;
     }
 }
 
-static esp_err_t pt_configure_print_locked(
-    const pt_print_options_t *options,
-    size_t height_px)
+static esp_err_t pt_configure_print_locked(const pt_print_options_t *options, size_t height_px)
 {
     pt_status_t status;
     esp_err_t err = pt_get_status_locked(&status);
@@ -574,8 +545,7 @@ static esp_err_t pt_configure_print_locked(
             return err;
         }
         auto_cut = options->auto_cut;
-    }
-    else {
+    } else {
         auto_cut = (pt.settings.mode & 0x40) != 0;
     }
 
@@ -617,12 +587,10 @@ static esp_err_t pt_configure_print_locked(
     if (options->has_margin) {
         margin = options->margin;
         has_margin = true;
-    }
-    else if (pt.settings.has_margin) {
+    } else if (pt.settings.has_margin) {
         margin = pt.settings.margin;
         has_margin = true;
-    }
-    else if (!auto_cut) {
+    } else if (!auto_cut) {
         margin = PT_DEFAULT_MARGIN_DOTS;
         has_margin = true;
     }
@@ -637,11 +605,7 @@ static esp_err_t pt_configure_print_locked(
 }
 
 static esp_err_t pt_write_bitmap_locked(
-    const uint8_t *pixels,
-    size_t width_px,
-    size_t height_px,
-    size_t stride,
-    bool cut)
+    const uint8_t *pixels, size_t width_px, size_t height_px, size_t stride, bool cut)
 {
     static uint8_t batch[PT_RASTER_BATCH_SIZE];
     size_t batch_used = 0;
@@ -680,11 +644,9 @@ static esp_err_t pt_write_bitmap_locked(
         batch_used += sizeof(packet);
     }
 
-    if (batch_used > 0) {
-        esp_err_t err = pt_write_locked(batch, batch_used);
-        if (err != ESP_OK) {
-            return err;
-        }
+    esp_err_t err = pt_write_locked(batch, batch_used);
+    if (err != ESP_OK) {
+        return err;
     }
 
     const uint8_t *tail = cut ? cmd_cut : cmd_feed;
@@ -692,15 +654,13 @@ static esp_err_t pt_write_bitmap_locked(
     return pt_write_locked(tail, tail_length);
 }
 
-esp_err_t pt_print_bitmap(
-    const uint8_t *pixels,
-    size_t width_px,
-    size_t height_px,
-    size_t stride,
-    const pt_print_options_t *options)
+esp_err_t pt_print_bitmap(const uint8_t *pixels,
+                          size_t width_px,
+                          size_t height_px,
+                          size_t stride,
+                          const pt_print_options_t *options)
 {
-    if (pixels == NULL || width_px == 0 || height_px == 0 ||
-        height_px > PT_HEAD_WIDTH_PX) {
+    if (pixels == NULL || width_px == 0 || height_px == 0 || height_px > PT_HEAD_WIDTH_PX) {
         return ESP_ERR_INVALID_ARG;
     }
 
@@ -755,10 +715,9 @@ out:
     return err;
 }
 
-static esp_err_t pt_new_device(
-    usb_driver_t *driver,
-    usb_host_client_handle_t client,
-    usb_device_handle_t device)
+static esp_err_t pt_new_device(usb_driver_t *driver,
+                               usb_host_client_handle_t client,
+                               usb_device_handle_t device)
 {
     (void)driver;
 
@@ -779,11 +738,7 @@ static esp_err_t pt_new_device(
         goto done;
     }
 
-    ESP_LOGI(
-        TAG,
-        "PT-2430PC ready (OUT 0x%02x, IN 0x%02x)",
-        pt.bulk.ep_out,
-        pt.bulk.ep_in);
+    ESP_LOGI(TAG, "PT-2430PC ready (OUT 0x%02x, IN 0x%02x)", pt.bulk.ep_out, pt.bulk.ep_in);
 
 done:
     pt_unlock();

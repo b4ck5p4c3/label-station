@@ -1,19 +1,21 @@
 #include "brother_http_server.h"
 
+#include "brother_pt_2430pc.h"
+
 #include <errno.h>
 #include <fcntl.h>
-#include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/time.h>
 
-#include "brother_pt_2430pc.h"
-#include "esp_log.h"
-#include "freertos/FreeRTOS.h"
-#include "freertos/task.h"
-#include "lwip/inet.h"
-#include "lwip/sockets.h"
-#include "sys/time.h"
+#include <esp_log.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/task.h>
+#include <lwip/inet.h>
+#include <lwip/sockets.h>
+
+#define HTTP_SERVER_PORT 9100
 
 #define SERVER_TASK_STACK 6144
 #define SERVER_TASK_PRIORITY 5
@@ -39,8 +41,7 @@ static esp_err_t socket_send_all(int fd, const uint8_t *data, size_t length)
     TickType_t start = xTaskGetTickCount();
 
     while (sent < length) {
-        uint32_t elapsed_ms =
-            (uint32_t)pdTICKS_TO_MS(xTaskGetTickCount() - start);
+        uint32_t elapsed_ms = (uint32_t)pdTICKS_TO_MS(xTaskGetTickCount() - start);
         if (elapsed_ms >= CLIENT_SEND_TIMEOUT_MS) {
             ESP_LOGW(TAG, "tcp send timed out");
             return ESP_ERR_TIMEOUT;
@@ -88,15 +89,81 @@ static esp_err_t socket_send_all(int fd, const uint8_t *data, size_t length)
     return ESP_OK;
 }
 
+static esp_err_t session_forward_tcp(
+    int client_fd, const char *peer, bool *tcp_eof, size_t *total_in, TickType_t *last_activity)
+{
+    if (*tcp_eof) {
+        vTaskDelay(pdMS_TO_TICKS(CLIENT_SESSION_POLL_MS));
+        return ESP_OK;
+    }
+
+    int ready;
+    do {
+        fd_set read_fds;
+        FD_ZERO(&read_fds);
+        FD_SET(client_fd, &read_fds);
+
+        struct timeval timeout = {
+            .tv_sec = 0,
+            .tv_usec = CLIENT_SESSION_POLL_MS * 1000,
+        };
+
+        ready = select(client_fd + 1, &read_fds, NULL, NULL, &timeout);
+    } while (ready < 0 && errno == EINTR);
+
+    if (ready < 0) {
+        ESP_LOGW(TAG, "recv select failed: errno=%d", errno);
+        return ESP_FAIL;
+    }
+    if (ready == 0) {
+        return ESP_OK;
+    }
+
+    int received = recv(client_fd, tcp_buffer, sizeof(tcp_buffer), 0);
+    if (received == 0) {
+        ESP_LOGI(TAG, "client %s closed write side", peer);
+        *tcp_eof = true;
+        return ESP_OK;
+    }
+    if (received < 0) {
+        if (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK) {
+            return ESP_OK;
+        }
+        ESP_LOGW(TAG, "recv failed: errno=%d", errno);
+        return ESP_FAIL;
+    }
+
+    esp_err_t err = pt_stream_write(tcp_buffer, (size_t)received);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "USB write failed: %s", esp_err_to_name(err));
+        return err;
+    }
+    *total_in += (size_t)received;
+    *last_activity = xTaskGetTickCount();
+    return ESP_OK;
+}
+
+static esp_err_t session_forward_usb(int client_fd, size_t *total_out, TickType_t *last_activity)
+{
+    size_t usb_length = 0;
+    esp_err_t err = pt_stream_read(usb_buffer, sizeof(usb_buffer), 0, &usb_length);
+    if (err == ESP_OK && usb_length > 0) {
+        esp_err_t send_err = socket_send_all(client_fd, usb_buffer, usb_length);
+        if (send_err != ESP_OK) {
+            return send_err;
+        }
+        *total_out += usb_length;
+        *last_activity = xTaskGetTickCount();
+    } else if (err != ESP_OK && err != ESP_ERR_TIMEOUT) {
+        ESP_LOGE(TAG, "USB read failed: %s", esp_err_to_name(err));
+        return err;
+    }
+    return ESP_OK;
+}
+
 static void handle_client_session(int client_fd, const char *peer)
 {
-    size_t total_in = 0;
-    size_t total_out = 0;
-    esp_err_t result = ESP_OK;
-    TickType_t last_activity;
-    bool tcp_eof = false;
-
-    result = pt_stream_begin();
+    esp_err_t result = pt_stream_begin();
     if (result != ESP_OK) {
         if (result == ESP_ERR_TIMEOUT) {
             ESP_LOGW(TAG, "printer is busy, stream lock timeout");
@@ -106,74 +173,21 @@ static void handle_client_session(int client_fd, const char *peer)
         return;
     }
 
-    last_activity = xTaskGetTickCount();
+    size_t total_in = 0;
+    size_t total_out = 0;
+    bool tcp_eof = false;
+    TickType_t last_activity = xTaskGetTickCount();
 
     for (;;) {
-        if (!tcp_eof) {
-            fd_set read_fds;
-            FD_ZERO(&read_fds);
-            FD_SET(client_fd, &read_fds);
-
-            struct timeval timeout = {
-                .tv_sec = 0,
-                .tv_usec = CLIENT_SESSION_POLL_MS * 1000,
-            };
-
-            int ready = select(client_fd + 1, &read_fds, NULL, NULL, &timeout);
-            if (ready < 0) {
-                if (errno == EINTR) {
-                    continue;
-                }
-                ESP_LOGW(TAG, "recv select failed: errno=%d", errno);
-                result = ESP_FAIL;
-                break;
-            }
-
-            if (ready > 0) {
-                int received = recv(client_fd, tcp_buffer, sizeof(tcp_buffer), 0);
-                if (received == 0) {
-                    ESP_LOGI(TAG, "client %s closed write side", peer);
-                    tcp_eof = true;
-                } else if (received < 0) {
-                    if (errno != EINTR && errno != EAGAIN && errno != EWOULDBLOCK) {
-                        ESP_LOGW(TAG, "recv failed: errno=%d", errno);
-                        result = ESP_FAIL;
-                        break;
-                    }
-                } else {
-                    esp_err_t err = pt_stream_write(tcp_buffer, (size_t)received);
-                    if (err != ESP_OK) {
-                        ESP_LOGE(TAG, "USB write failed: %s", esp_err_to_name(err));
-                        result = err;
-                        break;
-                    }
-                    total_in += (size_t)received;
-                    last_activity = xTaskGetTickCount();
-                }
-            }
-        } else {
-            vTaskDelay(pdMS_TO_TICKS(CLIENT_SESSION_POLL_MS));
-        }
-
-        size_t usb_length = 0;
-        esp_err_t err = pt_stream_read(usb_buffer, sizeof(usb_buffer), 0, &usb_length);
-        if (err == ESP_OK && usb_length > 0) {
-            esp_err_t send_err = socket_send_all(client_fd, usb_buffer, usb_length);
-            if (send_err != ESP_OK) {
-                result = send_err;
-                break;
-            }
-            total_out += usb_length;
-            last_activity = xTaskGetTickCount();
-        }
-        else if (err != ESP_OK && err != ESP_ERR_TIMEOUT) {
-            ESP_LOGE(TAG, "USB read failed: %s", esp_err_to_name(err));
-            result = err;
+        result = session_forward_tcp(client_fd, peer, &tcp_eof, &total_in, &last_activity);
+        if (result != ESP_OK) {
             break;
         }
-
-        if ((xTaskGetTickCount() - last_activity) >=
-            pdMS_TO_TICKS(CLIENT_SESSION_IDLE_MS)) {
+        result = session_forward_usb(client_fd, &total_out, &last_activity);
+        if (result != ESP_OK) {
+            break;
+        }
+        if ((xTaskGetTickCount() - last_activity) >= pdMS_TO_TICKS(CLIENT_SESSION_IDLE_MS)) {
             ESP_LOGI(TAG, "client %s idle timeout", peer);
             result = ESP_ERR_TIMEOUT;
             break;
@@ -181,13 +195,12 @@ static void handle_client_session(int client_fd, const char *peer)
     }
 
     pt_stream_end();
-    ESP_LOGI(
-        TAG,
-        "client %s session ended: rx=%u tx=%u (%s)",
-        peer,
-        (unsigned)total_in,
-        (unsigned)total_out,
-        esp_err_to_name(result));
+    ESP_LOGI(TAG,
+             "client %s session ended: rx=%u tx=%u (%s)",
+             peer,
+             (unsigned)total_in,
+             (unsigned)total_out,
+             esp_err_to_name(result));
 }
 
 static void server_task(void *arg)
@@ -220,10 +233,7 @@ static void server_task(void *arg)
 
         struct sockaddr_in client_addr;
         socklen_t client_addr_len = sizeof(client_addr);
-        int client_fd = accept(
-            listen_fd,
-            (struct sockaddr *)&client_addr,
-            &client_addr_len);
+        int client_fd = accept(listen_fd, (struct sockaddr *)&client_addr, &client_addr_len);
         if (client_fd < 0) {
             if (errno == EINTR) {
                 continue;
@@ -241,12 +251,11 @@ static void server_task(void *arg)
         }
 
         char peer[24];
-        snprintf(
-            peer,
-            sizeof(peer),
-            "%s:%u",
-            inet_ntoa(client_addr.sin_addr),
-            (unsigned)ntohs(client_addr.sin_port));
+        snprintf(peer,
+                 sizeof(peer),
+                 "%s:%u",
+                 inet_ntoa(client_addr.sin_addr),
+                 (unsigned)ntohs(client_addr.sin_port));
         ESP_LOGI(TAG, "client %s connected", peer);
 
         handle_client_session(client_fd, peer);
@@ -273,10 +282,10 @@ esp_err_t pt_server_start(void)
     memset(&addr, 0, sizeof(addr));
     addr.sin_family = AF_INET;
     addr.sin_addr.s_addr = htonl(INADDR_ANY);
-    addr.sin_port = htons(BROTHER_HTTP_SERVER_PORT);
+    addr.sin_port = htons(HTTP_SERVER_PORT);
 
     if (bind(fd, (struct sockaddr *)&addr, sizeof(addr)) < 0) {
-        ESP_LOGE(TAG, "bind port %d failed: errno=%d", BROTHER_HTTP_SERVER_PORT, errno);
+        ESP_LOGE(TAG, "bind port %d failed: errno=%d", HTTP_SERVER_PORT, errno);
         close(fd);
         return ESP_FAIL;
     }
@@ -289,12 +298,8 @@ esp_err_t pt_server_start(void)
 
     server_fd = fd;
     if (xTaskCreate(
-            server_task,
-            "brother_9100",
-            SERVER_TASK_STACK,
-            NULL,
-            SERVER_TASK_PRIORITY,
-            NULL) != pdPASS) {
+            server_task, "brother_9100", SERVER_TASK_STACK, NULL, SERVER_TASK_PRIORITY, NULL) !=
+        pdPASS) {
         ESP_LOGE(TAG, "failed to create server task");
         server_fd = -1;
         close(fd);
@@ -303,7 +308,7 @@ esp_err_t pt_server_start(void)
 
     started = true;
 
-    ESP_LOGI(TAG, "listening on TCP port %d", BROTHER_HTTP_SERVER_PORT);
+    ESP_LOGI(TAG, "listening on TCP port %d", HTTP_SERVER_PORT);
 
     return ESP_OK;
 }
