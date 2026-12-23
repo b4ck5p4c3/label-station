@@ -1,110 +1,90 @@
-# LabelStation
+# B4CKSP4CE Label Station
 
-ESP32-S3 firmware that connects to a Wi-Fi network and exposes USB label printers over HTTP.
+<img src="docs/meow.jpg" alt="Label Station" width="50%" height="50%">
 
-Supported printers:
+A network adapter for Xprinter XP-365B and Brother PT-2430PC printers at the B4CKSP4CE hackerspace.
 
-- Xprinter XP-365B (`1fc9:2016`)
-- Brother PT-2430PC (`04f9:202d`, USB mode switch `E`)
+## Hardware
 
-## Build and flash
+The firmware is designed for the ESP32-S3-DevKitC-1 N16R8, available from [ozon.ru](https://www.ozon.ru/product/esp32-s3-devkitc-1-plata-razrabotki-esp-32-s3-n16r8-16mb-flash-8mb-psram-usb-wi-fi-ble-ai-support-2120698591).
+
+The USB hub was used without external power, so a jumper was placed across the diode to feed 5V from the **COM** connector to the second USB connector on the ESP32 board.
+
+> [!CAUTION]
+> With this jumper installed, 5V from the **COM** connector is fed directly to the other USB connector. Do not power the board from two sources at the same time, as this can damage the board or connected devices.
+
+## Build the station
+
+- The **COM** connector is the USB-UART port, used for power, flashing, and logs.
+- The **USB** connector is the native USB-OTG port; connect the hub with the printers to it.
+- Copy `src/wifi_credentials.example.h` to `src/wifi_credentials.h` and fill in `WIFI_SSID` and `WIFI_PASSWORD`. If needed, set `WIFI_BSSID` (`AA:BB:CC:DD:EE:FF`) to pin the device to a specific access point in a mesh network. The file `wifi_credentials.h` is ignored by Git.
+
+Build requirements:
+
+- PlatformIO.
+- Internet access on the first build: PlatformIO downloads ESP-IDF and the required components.
+- Python 3.12 or newer.
+
+Build the firmware:
 
 ```bash
-pio run
-pio run -t upload
-pio device monitor
+make build
 ```
 
-- PlatformIO: `espressif32@9.0.0`
-- ESP-IDF: 6.1.1
-- Flash: 16 MB, custom partition table in `partitions.csv`
-- Monitor speed: 115200
-- Upload speed: 921600
+Flash the firmware:
 
-Logs are available over the DevKitC UART USB port at 115200 baud. The native USB OTG port is used as a USB Host for the printer.
+```bash
+make flash
+```
 
-Web assets in `assets/` (Swagger UI, OpenAPI spec and 404 page) are embedded into the firmware; `scripts/gen_assets.py` regenerates `src/assets.h` automatically during `pio run`.
+## Debugging
 
-## Configuration
+An LED on the board indicates the device status.
 
-Wi-Fi credentials are in `src/wifi_credentials.h`. Copy `src/wifi_credentials.example.h` to `src/wifi_credentials.h`, fill in `WIFI_SSID` and `WIFI_PASSWORD`, and optionally set `WIFI_BSSID` (`AA:BB:CC:DD:EE:FF`) to lock the device to a specific access point for mesh networks.
+If it is off, the device is operating normally.
+
+If it blinks red in an SOS pattern, a fatal firmware error has occurred; check the logs.
+
+Logs are output over the USB connector labeled **COM** (UART, 115200 baud):
+
+```bash
+make monitor
+```
 
 ## API
 
-The HTTP server starts on port `80` independently of the printer. Swagger UI is available at `http://<esp-ip>/` and the OpenAPI spec at `http://<esp-ip>/openapi.yaml`. The Xprinter endpoint is:
+The Swagger UI is served directly by the ESP:
 
 ```text
-POST /xprinter/print
-Content-Type: application/tspl
+http://<esp-ip>/
 ```
 
-The request body is forwarded to the printer's USB bulk OUT endpoint. Any reply from the printer's bulk IN endpoint is returned in the HTTP response body. If the printer is not connected, the server returns `503 Service Unavailable`.
+or at <http://labelstation.local> if mDNS works.
 
-Example:
+The Swagger UI page is served by the ESP, but its JavaScript and CSS are loaded from `unpkg.com`, so the UI will not load without internet access. The OpenAPI specification is embedded in the firmware and is available locally at `http://<esp-ip>/openapi.yaml`.
+
+The OpenAPI specification is also stored in `assets/openapi.yaml`. You can view it, for example, through [editor.swagger.io](https://editor.swagger.io/).
+
+The HTTP server runs on port `80` regardless of the connected printer. Additionally, a raw TCP server is exposed on port `9100` for the Brother PT-2430PC (an ESC/P stream without HTTP/LPR wrapping, for P-Touch Editor and the PT-2430PC driver).
+
+## Testing
+
+### Xprinter XP-365B
+
+Send the `SELFTEST\r\n` command to the printer — it should print information about itself on a label:
 
 ```bash
-printf 'SIZE 50 mm,30 mm\r\nGAP 2 mm,0\r\nCLS\r\nTEXT 10,10,"3",0,1,1,"HELLO"\r\nPRINT 1,1\r\n' > test.tspl
-curl -i -X POST --data-binary @test.tspl \
-  -H "Content-Type: application/tspl" \
+printf 'SELFTEST\r\n' | curl -i -X POST --data-binary @- \
+  -H 'Content-Type: application/tspl' \
   http://<esp-ip>/xprinter/print
 ```
 
-Only `application/tspl` is accepted; this is required and documented intentionally. Requests with other content types receive `415 Unsupported Media Type`.
+### Brother PT-2430PC
 
-## Brother PT-2430PC
-
-The printer must be in `E` USB mode, not `EL` (Editor Lite). It is driven directly over USB interface 0, bulk OUT `0x02`, bulk IN `0x81`.
-
-All endpoints return `503 Service Unavailable` when the PT-2430PC is not connected.
-
-### Status
-
-```text
-GET /peetouch/status
-```
-
-Returns JSON with tape width in millimetres (`media_width_mm`), printable width in pixels (`printable_width_px`), media type, error bits, mode, density, colours and the raw 32-byte status frame as hex. When disconnected it returns `503` with `{"connected":false,"model":"PT-2430PC"}`.
-
-### Print bitmap
-
-```text
-POST /peetouch/print?width=200&height=70
-Content-Type: application/octet-stream
-```
-
-The body is a raw 1-bit bitmap: `height` rows of `ceil(width/8)` bytes, MSB-first, `1` = print/ink, `0` = background. `width` is along the tape and `height` is across the tape. Height must fit the printable area of the loaded tape: 3.5 mm → 24 px, 6 mm → 32 px, 9 mm → 50 px, 12 mm → 70 px, 18 mm → 112 px, 24 mm → 128 px. Both `width` and `height` query parameters are required and the body length must equal `height * ceil(width/8)`.
-
-Optional query parameters:
-
-- `cut=0|1` (default `1`) — final `0x1A` cut/eject, or `0x0C` print and advance without cutting; when auto-cut is effectively disabled the driver uses at least a 20-dot margin to avoid the PT-2430PC lock-up quirk
-- `auto_cut=0|1` (default follows `cut`), `mirror=0|1` — `ESC i M` mode bits
-- `draft=0|1`, `half_cut=0|1`, `no_chain=0|1` (default `1`), `special_tape=0|1`, `high_res=0|1`, `no_clearing=0|1` — `ESC i K` advanced mode bits
-- `density=1..5` — `ESC i D` print density
-- `margin=<dots>` — `ESC i d` margin in dots
-
-Groups not specified in the print query keep the values set through `/peetouch/settings`; if no stored value exists, the defaults above are used. A specified mode or advanced group is sent as a complete byte with omitted flags in that group set to 0.
-
-Example:
+Request the printer status — it will return information about the printer (tape width, media type, errors, mode, density, colors, and the raw status frame):
 
 ```bash
-python3 -c "open('label.bin','wb').write(bytes([0xff]*25)*70)"
-curl -i -X POST --data-binary @label.bin \
-  -H "Content-Type: application/octet-stream" \
-  'http://<esp-ip>/peetouch/print?width=200&height=70&cut=1&density=3'
+curl -i http://<esp-ip>/peetouch/status
 ```
 
-### Settings
-
-```text
-POST /peetouch/settings?density=3&auto_cut=1&mirror=0&half_cut=0&no_chain=1&margin=0
-```
-
-Sets mode, advanced mode, density and margin. Omitted groups are not sent and previously stored values are kept. Stored settings are cached in the driver and reapplied after initialization on every `/peetouch/print` unless overridden by print query parameters. When any flag from the mode (`auto_cut`, `mirror`) or advanced mode group is given, the whole command byte is composed from those flags with unspecified flags in that group set to 0.
-
-### Direct actions
-
-- `POST /peetouch/init` — `ESC @` initialize
-- `POST /peetouch/feed` — `0x0C` print and advance without cut
-- `POST /peetouch/cut` — `0x1A` print and cut/eject
-- `POST /peetouch/lf` — `Z` zero/blank raster line
-- `POST /peetouch/raw` — send arbitrary P-touch commands (`Content-Type: application/octet-stream` or `application/x-peetouch`), returns any bulk IN reply in the response body; this also covers commands without a dedicated endpoint such as compression mode (`M 00/02`), print information (`ESC i z`) and status notification mode
+If the printer is not connected, the endpoint returns `503` with `{"connected":false,"model":"PT-2430PC"}`. The printer must be in USB mode `E`, not `EL` (Editor Lite).
