@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react'
 
-import { AlertTriangle, CheckCircle2, Loader2, Printer, WifiOff } from 'lucide-react'
+import { AlertTriangle, CheckCircle2, Loader2, Printer } from 'lucide-react'
 
 import type { PrintButtonState, PrintButtonView } from '@/hooks/use-label-printer'
 import type { LayoutField } from '@/lib/labels/templates'
@@ -9,7 +9,7 @@ import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
 
 interface ButtonContent {
-  icon: ReactNode
+  icon: null | ReactNode
   label: string
   variant: 'default' | 'warning'
 }
@@ -52,7 +52,6 @@ export function PrintForm ({
         spellCheck={false}
         value={value}
       />
-      {field.helper ? <p className='text-xs text-muted-foreground'>{field.helper}</p> : null}
       <div className='flex flex-col gap-2 pt-2'>
         <Button
           className='w-full'
@@ -94,17 +93,10 @@ function getButtonContent (state: PrintButtonState): ButtonContent {
         variant: 'warning',
       }
     }
-    case 'printing': {
-      return {
-        icon: <Loader2 className='h-4 w-4 animate-spin' />,
-        label: 'Printing…',
-        variant: 'default',
-      }
-    }
     case 'unavailable': {
       return {
-        icon: <WifiOff className='h-4 w-4' />,
-        label: 'P-touch unavailable',
+        icon: null,
+        label: 'Printer unavailable',
         variant: 'default',
       }
     }

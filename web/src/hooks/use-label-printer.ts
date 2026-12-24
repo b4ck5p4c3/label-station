@@ -7,6 +7,8 @@ import { fetchPrinterStatus, PRINTER_STATUS_QUERY_KEY, sendPrintBitmap } from '@
 import { renderTemplateBitmap } from '@/lib/labels/render'
 import { getTemplateById, LABEL_TEMPLATES, type LabelTemplate } from '@/lib/labels/templates'
 
+const STATUS_REFETCH_INTERVAL_MS = 3000
+
 export interface ErrorDialogState {
   message: string
   title: string
@@ -17,7 +19,7 @@ export interface Mismatch {
   installed: number
 }
 
-export type PrintButtonState = 'checking' | 'confirm' | 'printing' | 'ready' | 'unavailable'
+export type PrintButtonState = 'checking' | 'confirm' | 'ready' | 'unavailable'
 
 export interface PrintButtonView {
   disabled: boolean
@@ -36,6 +38,7 @@ export function useLabelPrinter () {
   const [armedSignature, setArmedSignature] = useState<null | string>(null)
   const [errorDialog, setErrorDialog] = useState<ErrorDialogState | null>(null)
   const [successMessage, setSuccessMessage] = useState<null | string>(null)
+  const [awaitingReadySince, setAwaitingReadySince] = useState<null | number>(null)
 
   const activeTemplate: LabelTemplate = getTemplateById(activeTemplateId)
   const value = values[activeTemplate.id] ?? ''
@@ -49,21 +52,21 @@ export function useLabelPrinter () {
     },
     onError: (error) => {
       setSuccessMessage(null)
+      setAwaitingReadySince(null)
       setErrorDialog({ message: getErrorMessage(error), title: 'Print error' })
-    },
-    onSettled: () => {
       void queryClient.invalidateQueries({ queryKey: PRINTER_STATUS_QUERY_KEY })
     },
     onSuccess: () => {
       setArmedSignature(null)
       setSuccessMessage('Label sent to printer')
+      setAwaitingReadySince(Date.now())
     },
   })
 
   const statusQuery = useQuery({
     queryFn: fetchPrinterStatus,
     queryKey: PRINTER_STATUS_QUERY_KEY,
-    refetchInterval: printMutation.isPending ? false : 5000,
+    refetchInterval: printMutation.isPending ? false : STATUS_REFETCH_INTERVAL_MS,
   })
 
   useEffect(() => {
@@ -99,20 +102,25 @@ export function useLabelPrinter () {
   const isArmed = confirmationSignature !== null && armedSignature === confirmationSignature
   const isValueEmpty = value.trim().length === 0
   const isPrintPending = printMutation.isPending
+  const isStatusFresh = awaitingReadySince !== null && statusQuery.dataUpdatedAt > awaitingReadySince
+  const isStatusFailed = awaitingReadySince !== null && statusQuery.isError &&
+    statusQuery.errorUpdatedAt > awaitingReadySince
+  const isStatusReady = isStatusFresh &&
+    statusQuery.data?.connected === true &&
+    statusQuery.data.printableWidthPx > 0 &&
+    statusQuery.data.phaseType === 0
+  const isAwaitingPrinterReady = awaitingReadySince !== null && !isStatusReady && !isStatusFailed
 
   let buttonState: PrintButtonState = 'ready'
-  if (isPrintPending) {
-    buttonState = 'printing'
-  } else if (statusQuery.isPending) {
+  if (statusQuery.isPending) {
     buttonState = 'checking'
-  } else if (!isPrinterConnected) {
+  } else if (!isPrinterConnected || isPrintPending || isAwaitingPrinterReady) {
     buttonState = 'unavailable'
   } else if (isArmed) {
     buttonState = 'confirm'
   }
 
-  const isButtonDisabled =
-    isValueEmpty || buttonState === 'checking' || buttonState === 'unavailable' || buttonState === 'printing'
+  const isButtonDisabled = isValueEmpty || buttonState === 'checking' || buttonState === 'unavailable'
 
   function handleTemplateChange (nextTemplateId: string) {
     setActiveTemplateId(nextTemplateId)
@@ -135,6 +143,7 @@ export function useLabelPrinter () {
       !isPrinterConnected ||
       isValueEmpty ||
       isPrintPending ||
+      isAwaitingPrinterReady ||
       printableWidthPx === undefined ||
       printableWidthPx <= 0
     ) {

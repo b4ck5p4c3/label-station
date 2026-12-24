@@ -11,6 +11,7 @@ export interface PrinterStatus {
   connected: boolean
   dpi: number
   mediaWidthMm: number
+  phaseType: number
   printableWidthPx: number
 }
 
@@ -42,7 +43,7 @@ function describeHttpError (status: number): string {
       return 'Error sending data to P-touch.'
     }
     case 503: {
-      return 'P-touch is unavailable.'
+      return 'Printer unavailable'
     }
     case 504: {
       return 'P-touch is busy or not responding. Please try again.'
@@ -69,6 +70,7 @@ const DISCONNECTED_STATUS: PrinterStatus = {
   connected: false,
   dpi: 180,
   mediaWidthMm: 0,
+  phaseType: 0,
   printableWidthPx: 0,
 }
 
@@ -77,7 +79,7 @@ export async function fetchPrinterStatus (): Promise<PrinterStatus> {
   try {
     response = await requestStatus()
   } catch {
-    throw new Error('Could not connect to LabelStation. Check that the device is available on the network.')
+    throw new Error('Printer unavailable')
   }
 
   if (response.response.status === 503) {
@@ -89,6 +91,7 @@ export async function fetchPrinterStatus (): Promise<PrinterStatus> {
       connected: true,
       dpi: response.data.dpi ?? 180,
       mediaWidthMm: response.data.media_width_mm ?? 0,
+      phaseType: response.data.phase_type ?? 0,
       printableWidthPx: response.data.printable_width_px ?? 0,
     }
   }
@@ -105,7 +108,7 @@ export async function sendPrintBitmap (bytes: Uint8Array): Promise<PrintResult> 
   try {
     response = await requestPrint(bytes)
   } catch {
-    throw new Error('Could not connect to LabelStation. Check that the device is available on the network.')
+    throw new Error('Printer unavailable')
   }
 
   if (response.data?.printed) {

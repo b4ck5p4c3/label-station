@@ -47,7 +47,7 @@ export function renderTextTapePrintCanvas (text: string, printableWidthPx: numbe
 }
 
 function getTextTapeMetrics (text: string, printableWidthPx: number, sideMarginPx: number): TextTapeMetrics {
-  const lines = text.length > 0 ? text.split('\n') : ['']
+  const lines = text.split('\n').map((line) => line.trim())
   const lineCount = Math.max(1, lines.length)
   const fontSize = Math.max(
     MIN_FONT_SIZE,

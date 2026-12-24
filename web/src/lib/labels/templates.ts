@@ -7,7 +7,6 @@ export type LayoutElement = ImageElement | QrElement | TextElement
 
 export interface LayoutField {
   defaultValue: string
-  helper: string
   inputMode: 'numeric' | 'text'
   label: string
   maxLength: number
@@ -72,7 +71,6 @@ export const LABEL_TEMPLATES: LabelTemplate[] = [
   {
     field: {
       defaultValue: 'B4CKSP4CE',
-      helper: '',
       inputMode: 'text',
       label: 'Label text',
       maxLength: 200,
@@ -99,7 +97,6 @@ export const LABEL_TEMPLATES: LabelTemplate[] = [
     ],
     field: {
       defaultValue: 'https://b4ck5p4ce.ru',
-      helper: 'A link or text to be encoded in the QR code.',
       inputMode: 'text',
       label: 'QR code contents',
       maxLength: 200,
@@ -144,7 +141,6 @@ export const LABEL_TEMPLATES: LabelTemplate[] = [
     ],
     field: {
       defaultValue: '100230',
-      helper: 'Digits only. The QR code links to i.bksp.in/{number}.',
       inputMode: 'numeric',
       label: 'Inventory number',
       maxLength: 12,
@@ -184,7 +180,6 @@ export const LABEL_TEMPLATES: LabelTemplate[] = [
     ],
     field: {
       defaultValue: 'https://go.bksp.in/peetouch',
-      helper: 'QR code on the help label. The image comes from the layout.',
       inputMode: 'text',
       label: 'Link in the QR code',
       maxLength: 200,

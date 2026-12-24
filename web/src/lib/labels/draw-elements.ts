@@ -177,7 +177,7 @@ function fitText (
   height: number,
   pxPerPt: number
 ): FittedText {
-  const lines = text.split('\n')
+  const lines = text.split('\n').map((line) => line.trim())
   const baseSize = element.fontSizePt * pxPerPt
   const minSize = Math.max(4, baseSize * 0.3)
   let fontSize = baseSize
