@@ -25,24 +25,6 @@ typedef struct {
 } pt_status_t;
 
 typedef struct {
-    bool cut;
-    bool auto_cut;
-    bool mirror;
-    bool draft;
-    bool half_cut;
-    bool no_chain;
-    bool special_tape;
-    bool high_res;
-    bool no_clearing;
-    bool has_mode;
-    bool has_advanced;
-    bool has_density;
-    uint8_t density;
-    bool has_margin;
-    uint16_t margin;
-} pt_print_options_t;
-
-typedef struct {
     bool has_density;
     uint8_t density;
     bool has_mode;
@@ -59,6 +41,11 @@ typedef struct {
     uint16_t margin;
 } pt_settings_t;
 
+typedef struct {
+    pt_settings_t settings;
+    bool cut;
+} pt_print_options_t;
+
 esp_err_t pt_register(void);
 
 esp_err_t pt_send(const uint8_t *command,
@@ -66,13 +53,6 @@ esp_err_t pt_send(const uint8_t *command,
                   uint8_t *response,
                   size_t response_capacity,
                   size_t *response_length);
-
-// Raw stream mode for the network (9100) relay: exclusive printer ownership
-// plus unbuffered bulk IN/OUT access. Must be paired with pt_stream_end().
-esp_err_t pt_stream_begin(void);
-void pt_stream_end(void);
-esp_err_t pt_stream_write(const uint8_t *data, size_t length);
-esp_err_t pt_stream_read(uint8_t *buffer, size_t capacity, uint32_t timeout_ms, size_t *length);
 
 esp_err_t pt_get_status(pt_status_t *status);
 esp_err_t pt_initialize(void);

@@ -274,8 +274,9 @@ static esp_err_t xprinter_tspl_handler(httpd_req_t *req)
 static esp_err_t parse_print_query(const char *query, pt_print_options_t *options)
 {
     memset(options, 0, sizeof(*options));
+    pt_settings_t *settings = &options->settings;
     options->cut = true;
-    options->no_chain = true;
+    settings->no_chain = true;
 
     bool changed = false;
     esp_err_t err = apply_bool_param(query, "cut", &options->cut, &changed);
@@ -283,25 +284,25 @@ static esp_err_t parse_print_query(const char *query, pt_print_options_t *option
         return err;
     }
 
-    options->has_mode = changed;
-    options->auto_cut = options->cut;
+    settings->has_mode = changed;
+    settings->auto_cut = options->cut;
 
     changed = false;
-    err = apply_bool_param(query, "auto_cut", &options->auto_cut, &changed);
+    err = apply_bool_param(query, "auto_cut", &settings->auto_cut, &changed);
     if (err != ESP_OK) {
         return err;
     }
     if (changed) {
-        options->has_mode = true;
+        settings->has_mode = true;
     }
 
     changed = false;
-    err = apply_bool_param(query, "mirror", &options->mirror, &changed);
+    err = apply_bool_param(query, "mirror", &settings->mirror, &changed);
     if (err != ESP_OK) {
         return err;
     }
     if (changed) {
-        options->has_mode = true;
+        settings->has_mode = true;
     }
 
     const char *advanced_names[] = {
@@ -313,12 +314,12 @@ static esp_err_t parse_print_query(const char *query, pt_print_options_t *option
         "no_clearing",
     };
     bool *advanced_values[] = {
-        &options->draft,
-        &options->half_cut,
-        &options->no_chain,
-        &options->special_tape,
-        &options->high_res,
-        &options->no_clearing,
+        &settings->draft,
+        &settings->half_cut,
+        &settings->no_chain,
+        &settings->special_tape,
+        &settings->high_res,
+        &settings->no_clearing,
     };
     for (size_t i = 0; i < sizeof(advanced_names) / sizeof(advanced_names[0]); i++) {
         changed = false;
@@ -327,7 +328,7 @@ static esp_err_t parse_print_query(const char *query, pt_print_options_t *option
             return err;
         }
         if (changed) {
-            options->has_advanced = true;
+            settings->has_advanced = true;
         }
     }
 
@@ -341,8 +342,8 @@ static esp_err_t parse_print_query(const char *query, pt_print_options_t *option
         if (value < 1) {
             return ESP_ERR_INVALID_ARG;
         }
-        options->has_density = true;
-        options->density = (uint8_t)value;
+        settings->has_density = true;
+        settings->density = (uint8_t)value;
     }
 
     value = 0;
@@ -352,8 +353,8 @@ static esp_err_t parse_print_query(const char *query, pt_print_options_t *option
         return err;
     }
     if (changed) {
-        options->has_margin = true;
-        options->margin = (uint16_t)value;
+        settings->has_margin = true;
+        settings->margin = (uint16_t)value;
     }
 
     return ESP_OK;

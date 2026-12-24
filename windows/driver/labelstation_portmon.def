@@ -1,0 +1,4 @@
+LIBRARY labelstation_portmon
+EXPORTS
+    InitializePrintMonitor2
+    InitializePrintMonitorUI

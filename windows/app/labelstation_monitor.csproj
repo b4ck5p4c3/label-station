@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net48</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <LangVersion>latest</LangVersion>
+    <AssemblyName>labelstation_monitor</AssemblyName>
+    <RootNamespace>LabelStation.Monitor</RootNamespace>
+    <Nullable>enable</Nullable>
+    <ApplicationIcon>icons\labelstation_monitor.ico</ApplicationIcon>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="all" />
+    <Reference Include="System.Net.Http" />
+    <EmbeddedResource Include="icons\labelstation_monitor.ico" LogicalName="labelstation_monitor.ico" />
+    <EmbeddedResource Include="icons\labelstation_monitor_error.ico" LogicalName="labelstation_monitor_error.ico" />
+    <EmbeddedResource Include="icons\labelstation_monitor_checking.ico" LogicalName="labelstation_monitor_checking.ico" />
+  </ItemGroup>
+</Project>

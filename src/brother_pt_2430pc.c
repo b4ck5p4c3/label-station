@@ -33,7 +33,6 @@ typedef struct {
     usb_bulk_device_t bulk;
     SemaphoreHandle_t lock;
     pt_settings_t settings;
-    bool stream_locked;
 } pt_state_t;
 
 static pt_state_t pt;
@@ -241,64 +240,6 @@ esp_err_t pt_send(const uint8_t *command,
 out:
     pt_unlock();
     return err;
-}
-
-esp_err_t pt_stream_begin(void)
-{
-    if (pt.stream_locked) {
-        return ESP_ERR_INVALID_STATE;
-    }
-
-    esp_err_t err = pt_lock();
-    if (err != ESP_OK) {
-        return err;
-    }
-
-    if (!usb_bulk_is_open(&pt.bulk)) {
-        pt_unlock();
-        return ESP_ERR_INVALID_STATE;
-    }
-
-    pt.stream_locked = true;
-    return ESP_OK;
-}
-
-void pt_stream_end(void)
-{
-    if (!pt.stream_locked) {
-        return;
-    }
-
-    usb_bulk_read_cancel(&pt.bulk);
-    pt.stream_locked = false;
-    pt_unlock();
-}
-
-esp_err_t pt_stream_write(const uint8_t *data, size_t length)
-{
-    if (!pt.stream_locked) {
-        return ESP_ERR_INVALID_STATE;
-    }
-    if (data == NULL && length > 0) {
-        return ESP_ERR_INVALID_ARG;
-    }
-    if (length == 0) {
-        return ESP_OK;
-    }
-
-    return pt_write_locked(data, length);
-}
-
-esp_err_t pt_stream_read(uint8_t *buffer, size_t capacity, uint32_t timeout_ms, size_t *length)
-{
-    if (!pt.stream_locked) {
-        return ESP_ERR_INVALID_STATE;
-    }
-    if (buffer == NULL || capacity == 0 || length == NULL) {
-        return ESP_ERR_INVALID_ARG;
-    }
-
-    return usb_bulk_read_poll(&pt.bulk, buffer, capacity, timeout_ms, length);
 }
 
 static void parse_status(const uint8_t raw[PT_STATUS_LENGTH], pt_status_t *status)
@@ -556,30 +497,30 @@ static esp_err_t pt_configure_print_locked(const pt_print_options_t *options, si
     }
 
     bool auto_cut;
-    if (options->has_mode || !pt.settings.has_mode) {
-        err = pt_set_mode_locked(pt_pack_mode(options->auto_cut, options->mirror));
+    if (options->settings.has_mode || !pt.settings.has_mode) {
+        err = pt_set_mode_locked(pt_pack_mode(options->settings.auto_cut, options->settings.mirror));
         if (err != ESP_OK) {
             return err;
         }
-        auto_cut = options->auto_cut;
+        auto_cut = options->settings.auto_cut;
     } else {
         auto_cut = pt.settings.auto_cut;
     }
 
-    if (options->has_advanced || !pt.settings.has_advanced) {
-        err = pt_set_advanced_locked(pt_pack_advanced(options->draft,
-                                                      options->half_cut,
-                                                      options->no_chain,
-                                                      options->special_tape,
-                                                      options->high_res,
-                                                      options->no_clearing));
+    if (options->settings.has_advanced || !pt.settings.has_advanced) {
+        err = pt_set_advanced_locked(pt_pack_advanced(options->settings.draft,
+                                                      options->settings.half_cut,
+                                                      options->settings.no_chain,
+                                                      options->settings.special_tape,
+                                                      options->settings.high_res,
+                                                      options->settings.no_clearing));
         if (err != ESP_OK) {
             return err;
         }
     }
 
-    if (options->has_density) {
-        err = pt_set_density_locked(options->density);
+    if (options->settings.has_density) {
+        err = pt_set_density_locked(options->settings.density);
         if (err != ESP_OK) {
             return err;
         }
@@ -587,8 +528,8 @@ static esp_err_t pt_configure_print_locked(const pt_print_options_t *options, si
 
     uint16_t margin = 0;
     bool has_margin = false;
-    if (options->has_margin) {
-        margin = options->margin;
+    if (options->settings.has_margin) {
+        margin = options->settings.margin;
         has_margin = true;
     } else if (pt.settings.has_margin) {
         margin = pt.settings.margin;
@@ -673,26 +614,28 @@ esp_err_t pt_print_bitmap(const uint8_t *pixels,
     }
 
     pt_print_options_t defaults = {
+        .settings = {
+            .auto_cut = true,
+            .mirror = false,
+            .draft = false,
+            .half_cut = false,
+            .no_chain = true,
+            .special_tape = false,
+            .high_res = false,
+            .no_clearing = false,
+            .has_mode = false,
+            .has_advanced = false,
+            .has_density = false,
+            .density = 0,
+            .has_margin = false,
+            .margin = 0,
+        },
         .cut = true,
-        .auto_cut = true,
-        .mirror = false,
-        .draft = false,
-        .half_cut = false,
-        .no_chain = true,
-        .special_tape = false,
-        .high_res = false,
-        .no_clearing = false,
-        .has_mode = false,
-        .has_advanced = false,
-        .has_density = false,
-        .density = 0,
-        .has_margin = false,
-        .margin = 0,
     };
     if (options == NULL) {
         options = &defaults;
     }
-    if (options->has_density && (options->density < 1 || options->density > 5)) {
+    if (options->settings.has_density && (options->settings.density < 1 || options->settings.density > 5)) {
         return ESP_ERR_INVALID_ARG;
     }
 

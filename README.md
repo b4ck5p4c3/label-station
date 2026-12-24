@@ -65,7 +65,11 @@ The Swagger UI page is served by the ESP, but its JavaScript and CSS are loaded 
 
 The OpenAPI specification is also stored in `assets/openapi.yaml`. You can view it, for example, through [editor.swagger.io](https://editor.swagger.io/).
 
-The HTTP server runs on port `80` regardless of the connected printer. Additionally, a raw TCP server is exposed on port `9100` for the Brother PT-2430PC (an ESC/P stream without HTTP/LPR wrapping, for P-Touch Editor and the PT-2430PC driver).
+The HTTP server runs on port `80` regardless of the connected printer.
+
+## Windows
+
+If you use Windows and want to use the official P-touch Editor with the PT-2430PC driver, install the Windows port monitor described in [windows/README.md](windows/README.md).
 
 ## Testing
 

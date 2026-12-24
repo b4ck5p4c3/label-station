@@ -15,7 +15,8 @@ The firmware starts the following services:
 
 - An HTTP server on port `80`. It serves the Swagger UI at `/`, the OpenAPI specification at `/openapi.yaml`, and the printer endpoints. The HTTP API is documented in `assets/openapi.yaml`.
 - mDNS publishing the device as `labelstation.local` (hostname from `CONFIG_LWIP_LOCAL_HOSTNAME`, instance name `LabelStation`, `_http._tcp` on port 80).
-- A raw TCP server on port `9100` for the Brother PT-2430PC with an exclusive stream lock, so HTTP and raw TCP do not interleave printer access.
+
+For Windows, `windows/` contains a user-mode print port monitor that forwards the Brother PT-2430PC driver's `WritePort`/`ReadPort` traffic to `/peetouch/raw`, plus an installer and tray helper.
 
 A single WS2812 RGB LED is used as a hardware/status indicator.
 
@@ -31,7 +32,8 @@ A single WS2812 RGB LED is used as a hardware/status indicator.
 - `src/`: ESP-IDF C firmware source code.
 - `assets/`: web assets embedded into the firmware.
 - `Makefile`: project shortcuts (`build`, `flash`, `monitor`, `format`).
-- `scripts/`: helper scripts for asset generation and configuring users' machines.
+- `scripts/`: helper scripts for asset generation.
+- `windows/`: Windows port monitor (`driver/`), installer, and tray application (`app/`).
 - `firmwares/`: original Xprinter XP-365B firmware image, kept for reference; not part of the build.
 - `re/`: local reverse-engineering artifacts.
 - `docs/`: documentation notes and images.

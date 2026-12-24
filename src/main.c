@@ -1,4 +1,3 @@
-#include "brother_http_server.h"
 #include "brother_pt_2430pc.h"
 #include "error.h"
 #include "http_server.h"
@@ -29,7 +28,6 @@ void app_main(void)
     ERROR_CHECK(usb_start_monitor());
 
     ERROR_CHECK(http_server_start());
-    ERROR_CHECK(pt_server_start());
 
     ESP_LOGI(TAG, "ready");
 }

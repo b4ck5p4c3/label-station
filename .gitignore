@@ -23,3 +23,9 @@ src/wifi_credentials.h
 
 # Some RE stuff
 re/
+
+# Windows build outputs
+windows/driver/*.dll
+windows/tray/*.exe
+windows/app/bin/
+windows/app/obj/
