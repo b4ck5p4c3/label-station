@@ -17,12 +17,12 @@ export function TemplateTabsList ({ templates, value }: TemplateTabsListProperti
 
   return (
     <TabsList
-      className='grid w-full gap-0 rounded-full'
+      className='grid w-full gap-0 rounded-md'
       style={{ gridTemplateColumns: `repeat(${templates.length}, minmax(0, 1fr))` }}
     >
       <span
         aria-hidden
-        className='pointer-events-none absolute inset-y-1 left-1 rounded-full bg-white shadow-sm ring-1 ring-black/5 transition-transform duration-300 ease-out'
+        className='pointer-events-none absolute inset-y-1 left-1 rounded-md bg-white shadow-sm ring-1 ring-black/5 transition-transform duration-300 ease-out'
         style={{
           transform: `translateX(${activeIndex * 100}%)`,
           width: `calc((100% - 0.5rem) / ${templates.length})`,
