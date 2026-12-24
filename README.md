@@ -24,7 +24,7 @@ cd label-station
 
 - The **COM** connector is the USB-UART port, used for power, flashing, and logs.
 - The **USB** connector is the native USB-OTG port; connect the hub with the printers to it.
-- Copy `src/wifi_credentials.example.h` to `src/wifi_credentials.h` and fill in `WIFI_SSID` and `WIFI_PASSWORD`. If needed, set `WIFI_BSSID` (`AA:BB:CC:DD:EE:FF`) to pin the device to a specific access point in a mesh network. The file `wifi_credentials.h` is ignored by Git.
+- Copy `firmware/src/wifi_credentials.example.h` to `firmware/src/wifi_credentials.h` and fill in `WIFI_SSID` and `WIFI_PASSWORD`. If needed, set `WIFI_BSSID` (`AA:BB:CC:DD:EE:FF`) to pin the device to a specific access point in a mesh network. The file `wifi_credentials.h` is ignored by Git.
 
 Build requirements:
 
@@ -35,13 +35,13 @@ Build requirements:
 Build the firmware:
 
 ```bash
-make build
+make -C firmware build
 ```
 
 Flash the firmware:
 
 ```bash
-make flash
+make -C firmware flash
 ```
 
 ## Debugging
@@ -55,7 +55,7 @@ The on-board LED indicates the device status:
 Logs are output over the USB connector labeled **COM** (UART, 115200 baud):
 
 ```bash
-make monitor
+make -C firmware monitor
 ```
 
 ## API
@@ -70,7 +70,7 @@ or at <http://labelstation.local> if mDNS works.
 
 The Swagger UI page is served by the ESP, but its JavaScript and CSS are loaded from `unpkg.com`, so the UI will not load without internet access. The OpenAPI specification is embedded in the firmware and is available locally at `http://<esp-ip>/openapi.yaml`.
 
-The OpenAPI specification is also stored in `assets/openapi.yaml`. You can view it, for example, through [editor.swagger.io](https://editor.swagger.io/).
+The OpenAPI specification is also stored in `firmware/assets/openapi.yaml`. You can view it, for example, through [editor.swagger.io](https://editor.swagger.io/).
 
 The HTTP server runs on port `80` regardless of the connected printer. It sends CORS headers (`Access-Control-Allow-Origin: *`) and answers `OPTIONS` preflight requests, so a frontend on another domain can call the API.
 
@@ -105,19 +105,3 @@ curl -i http://<esp-ip>/peetouch/status
 ```
 
 If the printer is not connected, the endpoint returns `503` with `{"connected":false}`. The printer must be in USB mode `E`, not `EL` (Editor Lite).
-
-Print a 1-bit PNG (the `format` query parameter is required, and `Content-Type` must be `image/png`):
-
-```bash
-curl -i -X POST --data-binary @label.png \
-  -H 'Content-Type: image/png' \
-  'http://<esp-ip>/peetouch/print?format=png'
-```
-
-Print a raw 1-bit bitmap stream (`format=bitmap`, `Content-Type: application/octet-stream`):
-
-```bash
-curl -i -X POST --data-binary @label.bin \
-  -H 'Content-Type: application/octet-stream' \
-  'http://<esp-ip>/peetouch/print?format=bitmap'
-```

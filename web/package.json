@@ -8,7 +8,7 @@
     "start": "next start",
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
-    "generate-api": "openapi-typescript ../assets/openapi.yaml -o ./src/lib/api/types.d.ts"
+    "generate-api": "openapi-typescript ../firmware/assets/openapi.yaml -o ./src/lib/api/types.d.ts"
   },
   "dependencies": {
     "@fontsource/barlow": "^5.3.1",

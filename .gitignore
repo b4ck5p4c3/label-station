@@ -16,10 +16,10 @@ sdkconfig.old
 managed_components/
 
 # Generated
-src/assets.h
+firmware/src/assets.h
 
 # Wi-Fi credentials
-src/wifi_credentials.h
+firmware/src/wifi_credentials.h
 
 # Some RE stuff
 re/

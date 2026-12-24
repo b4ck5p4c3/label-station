@@ -8,7 +8,7 @@ endif()
 set(PNGDEC_DIR "${CMAKE_CURRENT_LIST_DIR}/../third_party/PNGdec/src")
 if(NOT EXISTS "${PNGDEC_DIR}/PNGdec.h")
     message(FATAL_ERROR
-        "Missing third_party/PNGdec submodule. "
+        "Missing firmware/third_party/PNGdec submodule. "
         "Run git submodule update --init --recursive.")
 endif()
 
