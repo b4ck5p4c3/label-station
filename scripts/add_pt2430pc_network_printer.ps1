@@ -49,6 +49,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+$script:PrinterAttributeEnableBidi = 0x0800
 
 function Test-IsAdministrator {
     $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
@@ -102,6 +103,48 @@ function Get-InstalledPt243Driver {
 
 function Get-PortRegistryPath([string]$Name) {
     return "HKLM:\SYSTEM\CurrentControlSet\Control\Print\Monitors\Standard TCP/IP Port\Ports\$Name"
+}
+
+function Resolve-PrinterRegistryPath([string]$Name) {
+    $printersReg = 'HKLM:\SYSTEM\CurrentControlSet\Control\Print\Printers'
+    $directPath = Join-Path $printersReg $Name
+    if (Test-Path -LiteralPath $directPath) {
+        return $directPath
+    }
+
+    foreach ($key in Get-ChildItem -LiteralPath $printersReg) {
+        $properties = Get-ItemProperty -LiteralPath $key.PSPath -Name 'Name' -ErrorAction SilentlyContinue
+        if ($properties -and $properties.Name -eq $Name) {
+            return $key.PSPath
+        }
+    }
+    throw "Printer registry key not found for '$Name'."
+}
+
+function Enable-PrinterBidiSupport([string]$Name) {
+    $queueReg = Resolve-PrinterRegistryPath -Name $Name
+    if ($null -ne (Get-ItemProperty -LiteralPath $queueReg -Name 'EnableBIDI' -ErrorAction SilentlyContinue)) {
+        Remove-ItemProperty -LiteralPath $queueReg -Name 'EnableBIDI' -ErrorAction SilentlyContinue
+    }
+
+    $printer = Get-Printer -Name $Name
+    if ($printer.EnableBIDI) {
+        return $false
+    }
+
+    $attributes = [int](Get-ItemProperty -LiteralPath $queueReg -Name 'Attributes' -ErrorAction Stop).Attributes
+    if ($attributes -band $script:PrinterAttributeEnableBidi) {
+        return $false
+    }
+
+    $attributes = $attributes -bor $script:PrinterAttributeEnableBidi
+    Stop-Service -Name Spooler -Force
+    try {
+        New-ItemProperty -LiteralPath $queueReg -Name 'Attributes' -Value $attributes -PropertyType DWord -Force | Out-Null
+    } finally {
+        Start-Service -Name Spooler
+    }
+    return $true
 }
 
 if (-not (Test-IsAdministrator)) {
@@ -169,7 +212,8 @@ if (Test-Path -LiteralPath $portReg) {
     } else {
         Set-ItemProperty -LiteralPath $portReg -Name 'PortNumber' -Value $PortNumber
     }
-    # The ESP32 does not run a Windows port SNMP agent (Editor queries status directly).
+    # The PT-2430PC language monitor reads the 32-byte ESC i S reply over the
+    # TCP backchannel, so keep the port's own SNMP poller disabled.
     New-ItemProperty -LiteralPath $portReg -Name 'SNMPEnabled' -Value 0 -PropertyType DWord -Force | Out-Null
 }
 
@@ -201,8 +245,17 @@ if (-not $existingQueue) {
     }
 }
 
+if (Enable-PrinterBidiSupport -Name $QueueName) {
+    Write-Host 'Enabled bidirectional printer support for ESC i S status replies; restarting the print spooler.'
+    Restart-Service -Name Spooler -Force
+    $configuredPrinter = Get-Printer -Name $QueueName
+    if (-not $configuredPrinter.EnableBIDI) {
+        Write-Warning "EnableBIDI is still disabled for '$QueueName'. Set it manually in Printer Properties -> Ports -> Enable bidirectional support."
+    }
+}
+
 Write-Host ''
 Write-Host 'Configured printer:'
-Get-Printer -Name $QueueName | Select-Object Name, DriverName, PortName, PrinterStatus | Format-List
+Get-Printer -Name $QueueName | Select-Object Name, DriverName, PortName, PrinterStatus, EnableBIDI | Format-List
 Write-Host 'Configured port:'
 Get-PrinterPort -Name $PortName | Select-Object Name, PrinterHostAddress, PortNumber, SNMPEnabled | Format-List
