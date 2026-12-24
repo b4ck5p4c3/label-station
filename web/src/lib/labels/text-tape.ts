@@ -3,13 +3,13 @@ import {
   DESIGN_ACROSS_MARGIN_PT,
   DESIGN_PRINTABLE_WIDTH_PT,
   DESIGN_TAPE_WIDTH_PT,
-  MONO_FONT_FAMILY,
+  LABEL_FONT_FAMILY,
   TEXT_PREVIEW_PX_PER_MM,
 } from './constants'
 
 const LINE_HEIGHT_FACTOR = 1.15
 const MIN_FONT_SIZE = 4
-const FONT_FAMILY = MONO_FONT_FAMILY
+const FONT_FAMILY = LABEL_FONT_FAMILY
 
 export interface TextTapePrintCanvas {
   canvas: HTMLCanvasElement
@@ -31,11 +31,11 @@ export function measureTextTapeLengthPx (text: string, printableWidthPx: number)
   return getTextTapeMetrics(text, printableWidthPx, 0).lengthPx
 }
 
-export function renderTextTapePreview (text: string, mediaWidthMm: number): HTMLCanvasElement {
+export function renderTextTapePreview (text: string, mediaWidthMm: number, pixelRatio = 1): HTMLCanvasElement {
   const fullWidthPx = Math.max(16, Math.round(mediaWidthMm * TEXT_PREVIEW_PX_PER_MM))
   const sideMarginPx = Math.round(fullWidthPx * (DESIGN_ACROSS_MARGIN_PT / DESIGN_TAPE_WIDTH_PT))
   const printableWidthPx = Math.max(1, fullWidthPx - sideMarginPx * 2)
-  return renderTextTapeCanvas(text, printableWidthPx, sideMarginPx)
+  return renderTextTapeCanvas(text, printableWidthPx, sideMarginPx, pixelRatio)
 }
 
 export function renderTextTapePrintCanvas (text: string, printableWidthPx: number): TextTapePrintCanvas {
@@ -84,25 +84,36 @@ function measureWidestLine (lines: string[], font: string): number {
   return widest
 }
 
-function renderTextTapeCanvas (text: string, printableWidthPx: number, sideMarginPx: number): HTMLCanvasElement {
+function renderTextTapeCanvas (
+  text: string,
+  printableWidthPx: number,
+  sideMarginPx: number,
+  pixelRatio = 1
+): HTMLCanvasElement {
   const metrics = getTextTapeMetrics(text, printableWidthPx, sideMarginPx)
-  const canvas = createCanvas(metrics.lengthPx, metrics.fullWidthPx)
+  const canvas = createCanvas(metrics.lengthPx * pixelRatio, metrics.fullWidthPx * pixelRatio)
   const context = getCanvasContext(canvas)
 
+  context.scale(pixelRatio, pixelRatio)
   context.fillStyle = '#ffffff'
-  context.fillRect(0, 0, canvas.width, canvas.height)
+  context.fillRect(0, 0, metrics.lengthPx, metrics.fullWidthPx)
   context.fillStyle = '#000000'
   context.font = `700 ${metrics.fontSize}px ${FONT_FAMILY}`
-  context.textAlign = 'center'
-  context.textBaseline = 'middle'
+  context.textAlign = 'left'
+  context.textBaseline = 'alphabetic'
 
-  const totalHeight = metrics.lines.length * metrics.lineHeight
-  const startY = metrics.sideMarginPx + (metrics.printableWidthPx - totalHeight) / 2
-  const centerX = canvas.width / 2
+  const lineMetrics = metrics.lines.map((line) => ({ line, metrics: context.measureText(line) }))
+  const maxAscent = Math.max(0, ...lineMetrics.map(({ metrics: measured }) => measured.actualBoundingBoxAscent))
+  const maxDescent = Math.max(0, ...lineMetrics.map(({ metrics: measured }) => measured.actualBoundingBoxDescent))
+  const totalHeight = (metrics.lines.length - 1) * metrics.lineHeight + maxAscent + maxDescent
+  const blockTop = metrics.sideMarginPx + (metrics.printableWidthPx - totalHeight) / 2
+  const firstBaseline = blockTop + maxAscent
+  const centerX = metrics.lengthPx / 2
 
-  for (const [lineIndex, line] of metrics.lines.entries()) {
-    const centerY = startY + metrics.lineHeight * (lineIndex + 0.5)
-    context.fillText(line, centerX, centerY)
+  for (const [lineIndex, { line, metrics: measured }] of lineMetrics.entries()) {
+    const lineX = centerX - (measured.actualBoundingBoxRight - measured.actualBoundingBoxLeft) / 2
+    const baselineY = firstBaseline + metrics.lineHeight * lineIndex
+    context.fillText(line, lineX, baselineY)
   }
 
   return canvas

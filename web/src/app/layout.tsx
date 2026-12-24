@@ -1,6 +1,5 @@
-import '@fontsource/barlow/700.css'
-import '@fontsource/fira-code/700.css'
 import '@fontsource/noto-sans-symbols-2/400.css'
+import '@fontsource/pt-sans/700.css'
 
 import type { Metadata } from 'next'
 import type { ReactNode } from 'react'

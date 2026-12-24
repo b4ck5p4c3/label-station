@@ -23,6 +23,7 @@ const useCanvasLayoutEffect = typeof window === 'undefined' ? useEffect : useLay
 
 export function LabelPreview ({ mediaWidthMm, template, value }: LabelPreviewProperties) {
   const canvasReference = useRef<HTMLCanvasElement | null>(null)
+  const scrollContainerReference = useRef<HTMLDivElement | null>(null)
   const [assetRevision, setAssetRevision] = useState(0)
   const [fontsReady, setFontsReady] = useState(false)
   const [sizeLabel, setSizeLabel] = useState('')
@@ -65,15 +66,20 @@ export function LabelPreview ({ mediaWidthMm, template, value }: LabelPreviewPro
 
   useCanvasLayoutEffect(() => {
     try {
+      const pixelRatio = window.devicePixelRatio > 1 ? Math.min(window.devicePixelRatio, 3) : 1
       const source =
         template.kind === 'text-tape'
-          ? renderTextTapePreview(value, mediaWidthMm)
-          : renderLayoutPreview(template, value)
+          ? renderTextTapePreview(value, mediaWidthMm, pixelRatio)
+          : renderLayoutPreview(template, value, pixelRatio)
       const target = canvasReference.current
       if (!target) {
         return
       }
-      copyCanvas(source, target)
+      copyCanvas(source, target, pixelRatio)
+      if (template.kind === 'text-tape' && scrollContainerReference.current) {
+        const container = scrollContainerReference.current
+        container.scrollLeft = container.scrollWidth
+      }
       setSizeLabel(formatLabelSize(measureLabelSizeMm(template, value, mediaWidthMm)))
       setRenderError(null)
     } catch (error) {
@@ -94,7 +100,7 @@ export function LabelPreview ({ mediaWidthMm, template, value }: LabelPreviewPro
           )
         : (template.kind === 'text-tape'
             ? (
-                <div className='w-full overflow-x-auto py-1'>
+                <div className='w-full overflow-x-auto py-1' ref={scrollContainerReference}>
                   <canvas className={canvasClassName} ref={canvasReference} />
                 </div>
               )
@@ -112,9 +118,11 @@ export function LabelPreview ({ mediaWidthMm, template, value }: LabelPreviewPro
   )
 }
 
-function copyCanvas (source: HTMLCanvasElement, target: HTMLCanvasElement): void {
+function copyCanvas (source: HTMLCanvasElement, target: HTMLCanvasElement, pixelRatio: number): void {
   target.width = source.width
   target.height = source.height
+  target.style.width = `${source.width / pixelRatio}px`
+  target.style.height = 'auto'
   const context = target.getContext('2d')
   if (!context) {
     throw new Error('Canvas 2D is not available in this browser')

@@ -38,7 +38,7 @@ export interface QrElement extends LayoutElementBase {
 export type TextAlign = 'center' | 'left' | 'right'
 
 export interface TextElement extends LayoutElementBase {
-  fontFamily: 'Barlow' | 'Fira Code'
+  fontFamily: 'PT Sans'
   fontSizePt: number
   fontWeight: 700
   horizontalAlign: TextAlign
@@ -129,7 +129,7 @@ export const LABEL_TEMPLATES: LabelTemplate[] = [
         y: 5.6,
       },
       {
-        fontFamily: 'Fira Code',
+        fontFamily: 'PT Sans',
         fontSizePt: 7.1,
         fontWeight: 700,
         height: 12.8,

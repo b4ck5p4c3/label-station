@@ -8,13 +8,10 @@ importers:
 
   .:
     dependencies:
-      '@fontsource/barlow':
-        specifier: ^5.3.1
-        version: 5.3.1
-      '@fontsource/fira-code':
-        specifier: ^5.3.1
-        version: 5.3.1
       '@fontsource/noto-sans-symbols-2':
+        specifier: ^5.3.1
+        version: 5.3.1
+      '@fontsource/pt-sans':
         specifier: ^5.3.1
         version: 5.3.1
       '@radix-ui/react-dialog':
@@ -241,14 +238,11 @@ packages:
   '@floating-ui/utils@0.2.13':
     resolution: {integrity: sha512-5dSoJ3TQsGLtUbvINWs/cpQv8VIzMF7s3axJYsYdhE7D8CFVwT60c3RTEuXZVCmwlIp36dqaeBQ5mvy4c0A2jg==}
 
-  '@fontsource/barlow@5.3.1':
-    resolution: {integrity: sha512-DCT5hgbBgsoRyDKOyUfEppybRNfS8VNpyUSt6VhHmkqR1ZcFu4Iq+XJmXY+tnBnnRSDuACs0makE/TT04WMoaA==}
-
-  '@fontsource/fira-code@5.3.1':
-    resolution: {integrity: sha512-8wNl/W7XnXCLCK7NP53+Va3MMfiyrynTX9Zqx08U3GRYmVpZgXM5lCFdFM/9cfsHJ/b8tIpSVzKnch502O7cBQ==}
-
   '@fontsource/noto-sans-symbols-2@5.3.1':
     resolution: {integrity: sha512-KoVuzgu5nrWo1wE/iSZF7UNABx9V9TNZnkvHc90xGnE++n65VMYQyCrW9VKjv14hMu13JnyCie9lNhT+c7vsmg==}
+
+  '@fontsource/pt-sans@5.3.1':
+    resolution: {integrity: sha512-lP/x+zYRxN6xv1JmADS/XAJfRSPGnDa21MtUsE6/+x7PsHjZC1kk/4xL9xnvP93GG0bJffYoU5INJ+t4148AoA==}
 
   '@humanfs/core@0.19.2':
     resolution: {integrity: sha512-UhXNm+CFMWcbChXywFwkmhqjs3PRCmcSa/hfBgLIb7oQ5HNb1wS0icWsGtSAUNgefHeI+eBrA8I1fxmbHsGdvA==}
@@ -3036,11 +3030,9 @@ snapshots:
 
   '@floating-ui/utils@0.2.13': {}
 
-  '@fontsource/barlow@5.3.1': {}
-
-  '@fontsource/fira-code@5.3.1': {}
-
   '@fontsource/noto-sans-symbols-2@5.3.1': {}
+
+  '@fontsource/pt-sans@5.3.1': {}
 
   '@humanfs/core@0.19.2':
     dependencies:

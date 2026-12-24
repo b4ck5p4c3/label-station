@@ -29,6 +29,6 @@ export function renderLayoutCanvas (
   return canvas
 }
 
-export function renderLayoutPreview (template: LayoutTemplate, value: string): HTMLCanvasElement {
-  return renderLayoutCanvas(template, value, PREVIEW_PX_PER_PT)
+export function renderLayoutPreview (template: LayoutTemplate, value: string, pixelRatio = 1): HTMLCanvasElement {
+  return renderLayoutCanvas(template, value, PREVIEW_PX_PER_PT * pixelRatio)
 }

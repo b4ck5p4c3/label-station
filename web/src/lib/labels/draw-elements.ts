@@ -3,6 +3,7 @@ import qrcode from 'qrcode-generator'
 import type { ImageElement, LayoutElement, QrElement, TextElement } from './templates'
 
 import { getLoadedImage } from './assets'
+import { LABEL_FONT_FAMILY } from './constants'
 
 const LINE_HEIGHT_FACTOR = 1.15
 
@@ -139,27 +140,30 @@ function drawTextElement (
   const y = element.y * pxPerPt
   const width = element.width * pxPerPt
   const height = element.height * pxPerPt
-  const fontFamily = getFontFamily(element.fontFamily)
   const fitted = fitText(context, text, element, width, height, pxPerPt)
-  const totalHeight = fitted.lines.length * fitted.lineHeight
-
-  let startY = y
-  if (element.verticalAlign === 'center') {
-    startY = y + (height - totalHeight) / 2
-  } else if (element.verticalAlign === 'bottom') {
-    startY = y + height - totalHeight
-  }
 
   context.save()
   context.fillStyle = '#000000'
-  context.font = `${element.fontWeight} ${fitted.fontSize}px ${fontFamily}`
-  context.textBaseline = 'middle'
+  context.font = `${element.fontWeight} ${fitted.fontSize}px ${LABEL_FONT_FAMILY}`
+  context.textBaseline = 'alphabetic'
 
-  for (const [lineIndex, line] of fitted.lines.entries()) {
-    const lineWidth = context.measureText(line).width
-    const lineX = getLineX(element, x, width, lineWidth)
-    const lineCenterY = startY + fitted.lineHeight * (lineIndex + 0.5)
-    context.fillText(line, lineX, lineCenterY)
+  const lineMetrics = fitted.lines.map((line) => ({ line, metrics: context.measureText(line) }))
+  const maxAscent = Math.max(0, ...lineMetrics.map(({ metrics }) => metrics.actualBoundingBoxAscent))
+  const maxDescent = Math.max(0, ...lineMetrics.map(({ metrics }) => metrics.actualBoundingBoxDescent))
+  const totalHeight = (fitted.lines.length - 1) * fitted.lineHeight + maxAscent + maxDescent
+
+  let blockTop = y
+  if (element.verticalAlign === 'center') {
+    blockTop = y + (height - totalHeight) / 2
+  } else if (element.verticalAlign === 'bottom') {
+    blockTop = y + height - totalHeight
+  }
+  const firstBaseline = blockTop + maxAscent
+
+  for (const [lineIndex, { line, metrics }] of lineMetrics.entries()) {
+    const lineX = getLineX(element, x, width, metrics)
+    const baselineY = firstBaseline + fitted.lineHeight * lineIndex
+    context.fillText(line, lineX, baselineY)
   }
 
   context.restore()
@@ -174,14 +178,13 @@ function fitText (
   pxPerPt: number
 ): FittedText {
   const lines = text.split('\n')
-  const fontFamily = getFontFamily(element.fontFamily)
   const baseSize = element.fontSizePt * pxPerPt
   const minSize = Math.max(4, baseSize * 0.3)
   let fontSize = baseSize
   let lineHeight = fontSize * LINE_HEIGHT_FACTOR
 
   for (let attempt = 0; attempt < 60; attempt++) {
-    context.font = `${element.fontWeight} ${fontSize}px ${fontFamily}`
+    context.font = `${element.fontWeight} ${fontSize}px ${LABEL_FONT_FAMILY}`
     let widestLine = 0
 
     for (const line of lines) {
@@ -202,15 +205,16 @@ function fitText (
   return { fontSize, lineHeight, lines }
 }
 
-function getFontFamily (fontFamily: TextElement['fontFamily']): string {
-  return fontFamily === 'Fira Code' ? '"Fira Code", "Noto Sans Symbols 2", monospace' : '"Barlow", sans-serif'
-}
-
-function getLineX (element: TextElement, x: number, width: number, lineWidth: number): number {
+function getLineX (
+  element: TextElement,
+  x: number,
+  width: number,
+  metrics: TextMetrics
+): number {
   if (element.horizontalAlign === 'center') {
-    return x + (width - lineWidth) / 2
+    return x + width / 2 - (metrics.actualBoundingBoxRight - metrics.actualBoundingBoxLeft) / 2
   }
-  return element.horizontalAlign === 'right' ? x + width - lineWidth : x
+  return element.horizontalAlign === 'right' ? x + width - metrics.width : x
 }
 
 function resolveValue (source: ((value: string) => string) | string, value: string): string {

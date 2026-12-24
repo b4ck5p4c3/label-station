@@ -11,9 +11,8 @@
     "generate-api": "openapi-typescript ../firmware/assets/openapi.yaml -o ./src/lib/api/types.d.ts"
   },
   "dependencies": {
-    "@fontsource/barlow": "^5.3.1",
-    "@fontsource/fira-code": "^5.3.1",
     "@fontsource/noto-sans-symbols-2": "^5.3.1",
+    "@fontsource/pt-sans": "^5.3.1",
     "@radix-ui/react-dialog": "^1.1.18",
     "@radix-ui/react-select": "^2.5.1",
     "@radix-ui/react-slot": "^1.3.0",

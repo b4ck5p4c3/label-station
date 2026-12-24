@@ -59,9 +59,8 @@ export async function waitForFonts (): Promise<void> {
   }
 
   await Promise.allSettled([
-    document.fonts.load('700 20px "Fira Code"'),
+    document.fonts.load('700 20px "PT Sans"'),
     document.fonts.load('400 20px "Noto Sans Symbols 2"'),
-    document.fonts.load('700 20px "Barlow"'),
     document.fonts.ready,
   ])
 }
