@@ -18,10 +18,8 @@
 #define PT_STATUS_TIMEOUT_MS 500
 #define PT_STATUS_ATTEMPTS 5
 #define PT_STATUS_RETRY_DELAY_MS 50
-#define PT_STATUS_LENGTH 32
+#define PT_STATUS_LENGTH PT_STATUS_RAW_LENGTH
 #define PT_STATUS_BUFFER_LENGTH 64
-#define PT_STATUS_HEADER_0 0x80
-#define PT_STATUS_HEADER_1 0x20
 #define PT_RASTER_LINE_COMMAND 'G'
 #define PT_RASTER_BATCH_SIZE 128
 #define PT_DEFAULT_MARGIN_DOTS 20
@@ -259,9 +257,9 @@ static void parse_status(const uint8_t raw[PT_STATUS_LENGTH], pt_status_t *statu
         ((uint32_t)raw[29] << 24);
 }
 
-static esp_err_t pt_get_status_locked(pt_status_t *status)
+static esp_err_t pt_get_status_raw_locked(uint8_t raw[PT_STATUS_RAW_LENGTH])
 {
-    uint8_t raw[PT_STATUS_BUFFER_LENGTH];
+    uint8_t buffer[PT_STATUS_BUFFER_LENGTH];
     esp_err_t err = ESP_ERR_TIMEOUT;
 
     for (int attempt = 0; attempt < PT_STATUS_ATTEMPTS; attempt++) {
@@ -278,8 +276,8 @@ static esp_err_t pt_get_status_locked(pt_status_t *status)
         }
 
         size_t length = 0;
-        esp_err_t read_err = pt_read_chunks_locked(raw,
-                                                   sizeof(raw),
+        esp_err_t read_err = pt_read_chunks_locked(buffer,
+                                                   sizeof(buffer),
                                                    PT_STATUS_LENGTH,
                                                    PT_STATUS_TIMEOUT_MS,
                                                    PT_RESPONSE_CONTINUE_TIMEOUT_MS,
@@ -289,9 +287,9 @@ static esp_err_t pt_get_status_locked(pt_status_t *status)
             return read_err;
         }
 
-        if (read_err == ESP_OK && length >= PT_STATUS_LENGTH && raw[0] == PT_STATUS_HEADER_0 &&
-            raw[1] == PT_STATUS_HEADER_1) {
-            parse_status(raw, status);
+        if (read_err == ESP_OK && length >= PT_STATUS_LENGTH &&
+            buffer[0] == PT_STATUS_HEADER_0 && buffer[1] == PT_STATUS_HEADER_1) {
+            memcpy(raw, buffer, PT_STATUS_LENGTH);
             return ESP_OK;
         }
 
@@ -306,6 +304,16 @@ static esp_err_t pt_get_status_locked(pt_status_t *status)
         }
     }
 
+    return err;
+}
+
+static esp_err_t pt_get_status_locked(pt_status_t *status)
+{
+    uint8_t raw[PT_STATUS_RAW_LENGTH];
+    esp_err_t err = pt_get_status_raw_locked(raw);
+    if (err == ESP_OK) {
+        parse_status(raw, status);
+    }
     return err;
 }
 
@@ -449,20 +457,9 @@ size_t pt_printable_width_px(uint8_t media_width_mm)
     }
 }
 
-static esp_err_t pt_configure_print_locked(const pt_print_options_t *options, size_t height_px)
+static esp_err_t pt_configure_print_locked(const pt_print_options_t *options)
 {
-    pt_status_t status;
-    esp_err_t err = pt_get_status_locked(&status);
-    if (err != ESP_OK) {
-        return err;
-    }
-
-    size_t printable_width = pt_printable_width_px(status.media_width_mm);
-    if (printable_width > 0 && height_px > printable_width) {
-        return ESP_ERR_INVALID_SIZE;
-    }
-
-    err = pt_write_locked(cmd_init, sizeof(cmd_init));
+    esp_err_t err = pt_write_locked(cmd_init, sizeof(cmd_init));
     if (err != ESP_OK) {
         return err;
     }
@@ -549,7 +546,7 @@ static esp_err_t pt_configure_print_locked(const pt_print_options_t *options, si
 }
 
 static esp_err_t pt_write_bitmap_locked(
-    const uint8_t *pixels, size_t width_px, size_t height_px, size_t stride, bool cut)
+    const uint8_t *pixels, size_t width_px, size_t length_px, bool unpacked, bool cut)
 {
     static uint8_t batch[PT_RASTER_BATCH_SIZE];
     size_t batch_used = 0;
@@ -559,19 +556,20 @@ static esp_err_t pt_write_bitmap_locked(
     packet[1] = PT_HEAD_WIDTH_BYTES;
     packet[2] = 0x00;
 
-    size_t head_offset = (PT_HEAD_WIDTH_PX / 2) - (height_px / 2);
+    size_t head_offset = (PT_HEAD_WIDTH_PX / 2) - (width_px / 2);
 
-    for (size_t x = 0; x < width_px; x++) {
+    for (size_t x = 0; x < length_px; x++) {
         memset(packet + 3, 0, PT_HEAD_WIDTH_BYTES);
 
-        uint8_t input_mask = (uint8_t)(0x80u >> (x & 7u));
-        size_t input_byte = x >> 3;
-
-        for (size_t y = 0; y < height_px; y++) {
-            if ((pixels[y * stride + input_byte] & input_mask) == 0) {
+        for (size_t y = 0; y < width_px; y++) {
+            size_t pixel_index = x * width_px + y;
+            bool ink = unpacked
+                ? pixels[pixel_index] != 0
+                : (pixels[pixel_index >> 3] & (uint8_t)(0x80u >> (pixel_index & 7u))) != 0;
+            if (!ink) {
                 continue;
             }
-            size_t dot = head_offset + (height_px - 1 - y);
+            size_t dot = head_offset + (width_px - 1 - y);
             size_t byte_index = PT_HEAD_WIDTH_BYTES - 1 - (dot >> 3);
             packet[3 + byte_index] |= (uint8_t)(1u << (dot & 7u));
         }
@@ -598,44 +596,55 @@ static esp_err_t pt_write_bitmap_locked(
     return pt_write_locked(tail, tail_length);
 }
 
-esp_err_t pt_print_bitmap(const uint8_t *pixels,
-                          size_t width_px,
-                          size_t height_px,
-                          size_t stride,
-                          const pt_print_options_t *options)
+static const pt_print_options_t pt_default_print_options = {
+    .settings = {
+        .auto_cut = true,
+        .mirror = false,
+        .draft = false,
+        .half_cut = false,
+        .no_chain = true,
+        .special_tape = false,
+        .high_res = false,
+        .no_clearing = false,
+        .has_mode = false,
+        .has_advanced = false,
+        .has_density = false,
+        .density = 0,
+        .has_margin = false,
+        .margin = 0,
+    },
+    .cut = true,
+};
+
+esp_err_t pt_print(const uint8_t *pixels,
+                   size_t pixels_length,
+                   size_t width_px,
+                   size_t length_px,
+                   pt_pixel_format_t format,
+                   const pt_print_options_t *options,
+                   size_t *out_width_px,
+                   size_t *out_length_px)
 {
-    if (pixels == NULL || width_px == 0 || height_px == 0 || height_px > PT_HEAD_WIDTH_PX) {
+    bool valid_format = format == PT_PIXEL_FORMAT_BITMAP || format == PT_PIXEL_FORMAT_PIXELS;
+    if (pixels == NULL || !valid_format) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    if (format == PT_PIXEL_FORMAT_BITMAP && pixels_length == 0) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    if (format == PT_PIXEL_FORMAT_BITMAP && pixels_length > SIZE_MAX / 8u) {
+        return ESP_ERR_INVALID_SIZE;
+    }
+    if (format == PT_PIXEL_FORMAT_PIXELS &&
+        (width_px == 0 || length_px == 0 || width_px > PT_HEAD_WIDTH_PX)) {
         return ESP_ERR_INVALID_ARG;
     }
 
-    size_t minimum_stride = (width_px + 7) / 8;
-    if (stride < minimum_stride) {
-        return ESP_ERR_INVALID_ARG;
-    }
-
-    pt_print_options_t defaults = {
-        .settings = {
-            .auto_cut = true,
-            .mirror = false,
-            .draft = false,
-            .half_cut = false,
-            .no_chain = true,
-            .special_tape = false,
-            .high_res = false,
-            .no_clearing = false,
-            .has_mode = false,
-            .has_advanced = false,
-            .has_density = false,
-            .density = 0,
-            .has_margin = false,
-            .margin = 0,
-        },
-        .cut = true,
-    };
     if (options == NULL) {
-        options = &defaults;
+        options = &pt_default_print_options;
     }
-    if (options->settings.has_density && (options->settings.density < 1 || options->settings.density > 5)) {
+    if (options->settings.has_density &&
+        (options->settings.density < 1 || options->settings.density > 5)) {
         return ESP_ERR_INVALID_ARG;
     }
 
@@ -649,12 +658,52 @@ esp_err_t pt_print_bitmap(const uint8_t *pixels,
         goto out;
     }
 
-    err = pt_configure_print_locked(options, height_px);
+    pt_status_t status;
+    err = pt_get_status_locked(&status);
     if (err != ESP_OK) {
         goto out;
     }
 
-    err = pt_write_bitmap_locked(pixels, width_px, height_px, stride, options->cut);
+    size_t printable_width = pt_printable_width_px(status.media_width_mm);
+    if (printable_width == 0 || printable_width > PT_HEAD_WIDTH_PX) {
+        err = ESP_ERR_INVALID_SIZE;
+        goto out;
+    }
+
+    size_t bitmap_width = printable_width;
+    size_t bitmap_length = length_px;
+    bool unpacked = format == PT_PIXEL_FORMAT_PIXELS;
+
+    if (format == PT_PIXEL_FORMAT_BITMAP) {
+        size_t total_bits = pixels_length * 8u;
+        if (total_bits % printable_width != 0) {
+            err = ESP_ERR_INVALID_SIZE;
+            goto out;
+        }
+        bitmap_length = total_bits / printable_width;
+        if (bitmap_length == 0) {
+            err = ESP_ERR_INVALID_SIZE;
+            goto out;
+        }
+    } else if (width_px != printable_width) {
+        err = ESP_ERR_INVALID_SIZE;
+        goto out;
+    }
+
+    err = pt_configure_print_locked(options);
+    if (err != ESP_OK) {
+        goto out;
+    }
+
+    err = pt_write_bitmap_locked(pixels, bitmap_width, bitmap_length, unpacked, options->cut);
+    if (err == ESP_OK) {
+        if (out_width_px != NULL) {
+            *out_width_px = bitmap_width;
+        }
+        if (out_length_px != NULL) {
+            *out_length_px = bitmap_length;
+        }
+    }
 
 out:
     pt_unlock();
@@ -684,8 +733,14 @@ static esp_err_t pt_new_device(usb_driver_t *driver,
         goto done;
     }
 
-    ESP_LOGI(TAG, "PT-2430PC ready (OUT 0x%02x, IN 0x%02x)", pt.bulk.ep_out, pt.bulk.ep_in);
-
+    ESP_LOGI(TAG,
+             "PT-2430PC ready (OUT 0x%02x, IN 0x%02x, IN max packet=%u)",
+             pt.bulk.ep_out,
+             pt.bulk.ep_in,
+             (unsigned)pt.bulk.ep_in_max_packet);
+    if (pt.bulk.ep_in_max_packet == 0) {
+        ESP_LOGW(TAG, "PT-2430PC IN endpoint has zero max packet size");
+    }
 done:
     pt_unlock();
     return err;
@@ -707,7 +762,6 @@ static void pt_device_gone(usb_driver_t *driver, usb_device_handle_t device)
     if (!usb_bulk_close(&pt.bulk, true)) {
         ESP_LOGE(TAG, "failed to cleanup PT-2430PC connection");
     }
-
     ESP_LOGI(TAG, "PT-2430PC disconnected");
 
 done:
@@ -724,7 +778,6 @@ esp_err_t pt_register(void)
     if (pt.lock == NULL) {
         return ESP_ERR_NO_MEM;
     }
-
     const usb_driver_config_t config = {
         .vid = PT_2430PC_VID,
         .pid = PT_2430PC_PID,

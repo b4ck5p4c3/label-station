@@ -13,6 +13,13 @@ The USB hub was used without external power, so a jumper was placed across the d
 > [!CAUTION]
 > With this jumper installed, 5V from the **COM** connector is fed directly to the other USB connector. Do not power the board from two sources at the same time, as this can damage the board or connected devices.
 
+## Clone the project
+
+```bash
+git clone --recurse-submodules git@github.com:b4ck5p4c3/label-station.git
+cd label-station
+```
+
 ## Build the station
 
 - The **COM** connector is the USB-UART port, used for power, flashing, and logs.
@@ -65,7 +72,7 @@ The Swagger UI page is served by the ESP, but its JavaScript and CSS are loaded 
 
 The OpenAPI specification is also stored in `assets/openapi.yaml`. You can view it, for example, through [editor.swagger.io](https://editor.swagger.io/).
 
-The HTTP server runs on port `80` regardless of the connected printer.
+The HTTP server runs on port `80` regardless of the connected printer. It sends CORS headers (`Access-Control-Allow-Origin: *`) and answers `OPTIONS` preflight requests, so a frontend on another domain can call the API.
 
 ## Windows
 
@@ -98,3 +105,19 @@ curl -i http://<esp-ip>/peetouch/status
 ```
 
 If the printer is not connected, the endpoint returns `503` with `{"connected":false}`. The printer must be in USB mode `E`, not `EL` (Editor Lite).
+
+Print a 1-bit PNG (the `format` query parameter is required, and `Content-Type` must be `image/png`):
+
+```bash
+curl -i -X POST --data-binary @label.png \
+  -H 'Content-Type: image/png' \
+  'http://<esp-ip>/peetouch/print?format=png'
+```
+
+Print a raw 1-bit bitmap stream (`format=bitmap`, `Content-Type: application/octet-stream`):
+
+```bash
+curl -i -X POST --data-binary @label.bin \
+  -H 'Content-Type: application/octet-stream' \
+  'http://<esp-ip>/peetouch/print?format=bitmap'
+```

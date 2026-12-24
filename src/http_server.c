@@ -2,6 +2,7 @@
 
 #include "assets.h"
 #include "brother_pt_2430pc.h"
+#include "png_decoder.h"
 #include "xprinter_365b.h"
 
 #include <stdint.h>
@@ -9,6 +10,7 @@
 #include <string.h>
 #include <strings.h>
 
+#include <esp_attr.h>
 #include <esp_http_server.h>
 #include <esp_log.h>
 
@@ -18,8 +20,8 @@
 
 static const char *TAG = "http_server";
 static httpd_handle_t server;
-static uint8_t xprinter_buffer[64 * 1024];
-static uint8_t peetouch_buffer[64 * 1024];
+static EXT_RAM_BSS_ATTR uint8_t xprinter_buffer[64 * 1024];
+static EXT_RAM_BSS_ATTR uint8_t peetouch_buffer[64 * 1024];
 
 // ----------------------------------------- HTTP Utilities ----------------------------------------
 
@@ -43,8 +45,17 @@ static bool content_type_matches(const char *value, const char *expected)
     return length == expected_length && strncasecmp(value, expected, length) == 0;
 }
 
+static void set_cors_headers(httpd_req_t *req)
+{
+    (void)httpd_resp_set_hdr(req, "Access-Control-Allow-Origin", "*");
+    (void)httpd_resp_set_hdr(req, "Access-Control-Allow-Methods", "GET, POST, OPTIONS");
+    (void)httpd_resp_set_hdr(req, "Access-Control-Allow-Headers", "Content-Type");
+    (void)httpd_resp_set_hdr(req, "Access-Control-Max-Age", "86400");
+}
+
 static esp_err_t send_status(httpd_req_t *req, const char *status)
 {
+    set_cors_headers(req);
     httpd_resp_set_status(req, status);
     return httpd_resp_send(req, NULL, 0);
 }
@@ -206,6 +217,7 @@ static esp_err_t xprinter_status_handler(httpd_req_t *req)
         return send_driver_error(req, err);
     }
 
+    set_cors_headers(req);
     httpd_resp_set_type(req, "application/json");
     httpd_resp_set_status(req, connected ? HTTPD_200 : "503 Service Unavailable");
     return httpd_resp_sendstr(req, connected ? "{\"connected\":true}" : "{\"connected\":false}");
@@ -262,6 +274,7 @@ static esp_err_t xprinter_tspl_handler(httpd_req_t *req)
              (unsigned)req->content_len,
              (unsigned)response_length);
 
+    set_cors_headers(req);
     httpd_resp_set_status(req, HTTPD_200);
     httpd_resp_set_type(req, "application/octet-stream");
 
@@ -444,6 +457,7 @@ static esp_err_t parse_settings_query(const char *query, pt_settings_t *settings
 
 static esp_err_t send_peetouch_json(httpd_req_t *req, const char *status)
 {
+    set_cors_headers(req);
     httpd_resp_set_status(req, status);
     httpd_resp_set_type(req, "application/json");
     return httpd_resp_sendstr(req, (const char *)peetouch_buffer);
@@ -500,6 +514,29 @@ static esp_err_t peetouch_status_handler(httpd_req_t *req)
     }
 }
 
+typedef enum {
+    PRINT_FORMAT_BITMAP,
+    PRINT_FORMAT_PNG,
+} print_format_t;
+
+static esp_err_t parse_print_format(const char *query, print_format_t *format)
+{
+    char value[16];
+    query_result_t result = query_get(query, "format", value, sizeof(value));
+    if (result != QUERY_VALID) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    if (strcasecmp(value, "png") == 0) {
+        *format = PRINT_FORMAT_PNG;
+        return ESP_OK;
+    }
+    if (strcasecmp(value, "bitmap") == 0) {
+        *format = PRINT_FORMAT_BITMAP;
+        return ESP_OK;
+    }
+    return ESP_ERR_INVALID_ARG;
+}
+
 static esp_err_t peetouch_print_handler(httpd_req_t *req)
 {
     char content_type[64];
@@ -514,8 +551,23 @@ static esp_err_t peetouch_print_handler(httpd_req_t *req)
              (unsigned)req->content_len,
              content_type);
 
-    if (!content_type_matches(content_type, "application/octet-stream")) {
-        ESP_LOGW(TAG, "unsupported content-type, expected application/octet-stream");
+    char query[256];
+    esp_err_t err = get_query_string(req, query, sizeof(query));
+    if (err != ESP_OK) {
+        return send_status(req,
+                           err == ESP_ERR_INVALID_SIZE ? "414 URI Too Long" : "400 Bad Request");
+    }
+
+    print_format_t format;
+    if (parse_print_format(query, &format) != ESP_OK) {
+        return send_status(req, "400 Bad Request");
+    }
+
+    const char *expected_type =
+        format == PRINT_FORMAT_PNG ? "image/png" : "application/octet-stream";
+    bool content_type_ok = content_type_matches(content_type, expected_type);
+    if (!content_type_ok) {
+        ESP_LOGW(TAG, "unsupported content-type, expected %s", expected_type);
         return send_status(req, "415 Unsupported Media Type");
     }
 
@@ -526,34 +578,8 @@ static esp_err_t peetouch_print_handler(httpd_req_t *req)
         return send_status(req, "413 Payload Too Large");
     }
 
-    char query[256];
-    esp_err_t err = get_query_string(req, query, sizeof(query));
-    if (err != ESP_OK) {
-        return send_status(req,
-                           err == ESP_ERR_INVALID_SIZE ? "414 URI Too Long" : "400 Bad Request");
-    }
-
-    uint32_t width_value = 0;
-    uint32_t height_value = 0;
-    if (query_uint(query, "width", 65535, &width_value) != QUERY_VALID ||
-        query_uint(query, "height", PT_HEAD_WIDTH_PX, &height_value) != QUERY_VALID ||
-        width_value == 0 || height_value == 0) {
-        return send_status(req, "400 Bad Request");
-    }
-
     pt_print_options_t options;
     if (parse_print_query(query, &options) != ESP_OK) {
-        return send_status(req, "400 Bad Request");
-    }
-
-    size_t width_px = (size_t)width_value;
-    size_t height_px = (size_t)height_value;
-    size_t stride = (width_px + 7) / 8;
-    size_t expected_length = stride * height_px;
-    if (expected_length > sizeof(peetouch_buffer)) {
-        return send_status(req, "413 Payload Too Large");
-    }
-    if (req->content_len != expected_length) {
         return send_status(req, "400 Bad Request");
     }
 
@@ -563,20 +589,51 @@ static esp_err_t peetouch_print_handler(httpd_req_t *req)
                            recv_err == ESP_ERR_TIMEOUT ? "408 Request Timeout" : "400 Bad Request");
     }
 
-    const uint8_t *pixels = peetouch_buffer;
-    err = pt_print_bitmap(pixels, width_px, height_px, stride, &options);
-    if (err != ESP_OK) {
-        ESP_LOGW(TAG, "pt_print_bitmap failed: %s", esp_err_to_name(err));
-        return send_driver_error(req, err);
+    size_t width_px = 0;
+    size_t length_px = 0;
+    if (format == PRINT_FORMAT_PNG) {
+        png_print_image_t image;
+        err = png_decode_1bpp(peetouch_buffer, req->content_len, &image);
+        if (err != ESP_OK) {
+            ESP_LOGW(TAG, "PNG decode failed: %s", esp_err_to_name(err));
+            return send_status(req, "400 Bad Request");
+        }
+
+        err = pt_print(image.pixels,
+                       0,
+                       image.width_px,
+                       image.height_px,
+                       PT_PIXEL_FORMAT_PIXELS,
+                       &options,
+                       &width_px,
+                       &length_px);
+        if (err != ESP_OK) {
+            ESP_LOGW(TAG, "pt_print failed: %s", esp_err_to_name(err));
+            return send_driver_error(req, err);
+        }
+    } else {
+        err = pt_print(peetouch_buffer,
+                       req->content_len,
+                       0,
+                       0,
+                       PT_PIXEL_FORMAT_BITMAP,
+                       &options,
+                       &width_px,
+                       &length_px);
+        if (err != ESP_OK) {
+            ESP_LOGW(TAG, "pt_print failed: %s", esp_err_to_name(err));
+            return send_driver_error(req, err);
+        }
     }
 
     (void)snprintf((char *)peetouch_buffer,
                    sizeof(peetouch_buffer),
-                   "{\"printed\":true,\"width_px\":%u,\"height_px\":%u,\"cut\":%s}",
+                   "{\"printed\":true,\"width_px\":%u,\"length_px\":%u,\"cut\":%s}",
                    (unsigned)width_px,
-                   (unsigned)height_px,
+                   (unsigned)length_px,
                    options.cut ? "true" : "false");
 
+    set_cors_headers(req);
     httpd_resp_set_status(req, HTTPD_200);
     httpd_resp_set_type(req, "application/json");
     return httpd_resp_sendstr(req, (const char *)peetouch_buffer);
@@ -630,6 +687,7 @@ static esp_err_t peetouch_raw_handler(httpd_req_t *req)
              (unsigned)req->content_len,
              (unsigned)response_length);
 
+    set_cors_headers(req);
     httpd_resp_set_status(req, HTTPD_200);
     httpd_resp_set_type(req, "application/octet-stream");
     return httpd_resp_send(
@@ -656,6 +714,7 @@ static esp_err_t peetouch_settings_handler(httpd_req_t *req)
         return send_driver_error(req, err);
     }
 
+    set_cors_headers(req);
     httpd_resp_set_status(req, HTTPD_200);
     return httpd_resp_send(req, NULL, 0);
 }
@@ -666,6 +725,7 @@ static esp_err_t peetouch_action_handler(httpd_req_t *req, esp_err_t err)
         ESP_LOGW(TAG, "%s action failed: %s", req->uri, esp_err_to_name(err));
         return send_driver_error(req, err);
     }
+    set_cors_headers(req);
     httpd_resp_set_status(req, HTTPD_200);
     return httpd_resp_send(req, NULL, 0);
 }
@@ -694,12 +754,14 @@ static esp_err_t peetouch_lf_handler(httpd_req_t *req)
 
 static esp_err_t root_get_handler(httpd_req_t *req)
 {
+    set_cors_headers(req);
     httpd_resp_set_type(req, "text/html");
     return httpd_resp_send(req, web_index_html, sizeof(web_index_html));
 }
 
 static esp_err_t openapi_get_handler(httpd_req_t *req)
 {
+    set_cors_headers(req);
     httpd_resp_set_type(req, "application/yaml");
     return httpd_resp_send(req, web_openapi_yaml, sizeof(web_openapi_yaml));
 }
@@ -708,9 +770,17 @@ static esp_err_t not_found_handler(httpd_req_t *req, httpd_err_code_t error)
 {
     (void)error;
 
+    set_cors_headers(req);
     httpd_resp_set_status(req, "404 Not Found");
     httpd_resp_set_type(req, "text/html");
     return httpd_resp_send(req, web_404_html, sizeof(web_404_html));
+}
+
+static esp_err_t cors_preflight_handler(httpd_req_t *req)
+{
+    set_cors_headers(req);
+    httpd_resp_set_status(req, "204 No Content");
+    return httpd_resp_send(req, NULL, 0);
 }
 
 // ----------------------------------------- Server setup ------------------------------------------
@@ -727,6 +797,7 @@ esp_err_t http_server_start(void)
     config.max_open_sockets = 4;
     config.max_uri_handlers = 16;
     config.recv_wait_timeout = HTTP_SERVER_RECV_WAIT_SECONDS;
+    config.uri_match_fn = httpd_uri_match_wildcard;
 
     esp_err_t err = httpd_start(&server, &config);
     if (err != ESP_OK) {
@@ -735,6 +806,12 @@ esp_err_t http_server_start(void)
     }
 
     const httpd_uri_t routes[] = {
+        {
+            .uri = "/*",
+            .method = HTTP_OPTIONS,
+            .handler = cors_preflight_handler,
+            .user_ctx = NULL,
+        },
         {
             .uri = "/",
             .method = HTTP_GET,

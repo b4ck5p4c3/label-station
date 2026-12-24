@@ -6,6 +6,10 @@
 
 #include <esp_err.h>
 
+#define PT_STATUS_RAW_LENGTH 32
+#define PT_STATUS_HEADER_0 0x80
+#define PT_STATUS_HEADER_1 0x20
+#define PT_STATUS_HEADER_2 0x42
 #define PT_HEAD_WIDTH_PX 128
 #define PT_HEAD_WIDTH_BYTES (PT_HEAD_WIDTH_PX / 8)
 #define PT_DPI 180
@@ -23,6 +27,11 @@ typedef struct {
     uint8_t text_color;
     uint32_t hw_setting;
 } pt_status_t;
+
+typedef enum {
+    PT_PIXEL_FORMAT_BITMAP,
+    PT_PIXEL_FORMAT_PIXELS,
+} pt_pixel_format_t;
 
 typedef struct {
     bool has_density;
@@ -42,8 +51,8 @@ typedef struct {
 } pt_settings_t;
 
 typedef struct {
-    pt_settings_t settings;
     bool cut;
+    pt_settings_t settings;
 } pt_print_options_t;
 
 esp_err_t pt_register(void);
@@ -61,10 +70,13 @@ esp_err_t pt_cut(void);
 esp_err_t pt_lf(void);
 esp_err_t pt_apply_settings(const pt_settings_t *settings);
 
-esp_err_t pt_print_bitmap(const uint8_t *pixels,
-                          size_t width_px,
-                          size_t height_px,
-                          size_t stride,
-                          const pt_print_options_t *options);
+esp_err_t pt_print(const uint8_t *pixels,
+                   size_t pixels_length,
+                   size_t width_px,
+                   size_t length_px,
+                   pt_pixel_format_t format,
+                   const pt_print_options_t *options,
+                   size_t *out_width_px,
+                   size_t *out_length_px);
 
 size_t pt_printable_width_px(uint8_t media_width_mm);

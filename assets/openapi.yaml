@@ -109,11 +109,10 @@ paths:
   /peetouch/print:
     post:
       tags: [peetouch]
-      summary: Print a raw 1-bit bitmap
+      summary: Print a 1-bit bitmap or PNG
       operationId: peetouchPrint
       parameters:
-        - $ref: '#/components/parameters/width'
-        - $ref: '#/components/parameters/height'
+        - $ref: '#/components/parameters/format'
         - $ref: '#/components/parameters/cut'
         - $ref: '#/components/parameters/autoCut'
         - $ref: '#/components/parameters/mirror'
@@ -127,9 +126,20 @@ paths:
         - $ref: '#/components/parameters/margin'
       requestBody:
         required: true
-        description: height rows of ceil(width/8) bytes, MSB-first, 1 = ink, 0 = background; width along tape, height across tape.
+        description: |
+          The `format` query parameter is required.
+
+          With `format=bitmap`: continuous MSB-first bit stream, 1 bit per pixel, 1 = ink, 0 = background. Width across tape is printable_width_px from printer status; length along tape is inferred. Total bit count must be divisible by printable_width_px. Content-Type must be `application/octet-stream`.
+
+          With `format=png`: non-interlaced 1-bit PNG. Color type 0 (grayscale) or 3 (indexed palette with exactly 2 entries) is accepted. Width must match printable_width_px from printer status; height is limited so the image has at most 524288 pixels. Grayscale 0 (black) and non-white palette entries print as ink; white is background. Content-Type must be `image/png`.
         content:
           application/octet-stream:
+            description: Required when format=bitmap.
+            schema:
+              type: string
+              format: binary
+          image/png:
+            description: Required when format=png.
             schema:
               type: string
               format: binary
@@ -146,12 +156,14 @@ paths:
                     example: true
                   width_px:
                     type: integer
-                  height_px:
+                    example: 112
+                  length_px:
                     type: integer
+                    example: 64
                   cut:
                     type: boolean
         '400':
-          description: Invalid bitmap length or query parameters.
+          description: Invalid bitmap length, PNG data/dimensions, format, or query parameters.
         '408':
           description: Request body receive timeout.
         '413':
@@ -159,7 +171,7 @@ paths:
         '414':
           description: URI is too long.
         '415':
-          description: Content-Type is not application/octet-stream.
+          description: Content-Type must be application/octet-stream for format=bitmap or image/png for format=png.
         '502':
           description: Printer transfer failed.
         '503':
@@ -299,22 +311,13 @@ paths:
 
 components:
   parameters:
-    width:
-      name: width
+    format:
+      name: format
       in: query
       required: true
       schema:
-        type: integer
-        minimum: 1
-        maximum: 65535
-    height:
-      name: height
-      in: query
-      required: true
-      schema:
-        type: integer
-        minimum: 1
-        maximum: 128
+        type: string
+        enum: [bitmap, png]
     cut:
       name: cut
       in: query
