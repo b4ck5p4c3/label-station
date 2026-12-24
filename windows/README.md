@@ -22,7 +22,7 @@ NuGet.
 
 1. Install the official **Brother PT-2430PC** driver.
 2. Switch the printer to USB mode `E`, not `EL`.
-3. Run in an elevated PowerShell to add the printer with the port monitor:
+3. Run in an elevated PowerShell to add the printer with the printer status monitor:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\windows\install.ps1 192.0.2.10
@@ -33,9 +33,8 @@ the LabelStation IP address.
 
 ### Printer status monitor
 
-`windows\app\bin\Release\net48\labelstation_monitor.exe` is an optional tray
-status monitor and settings manager. It uses the .NET Framework 4.8 that ships
-with Windows 10 and 11.
+`windows\app\bin\Release\net48\labelstation_monitor.exe` is a tray status
+monitor and settings manager.
 
 ## Notes
 

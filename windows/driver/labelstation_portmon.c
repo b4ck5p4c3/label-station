@@ -32,22 +32,35 @@
 #define HTTP_RESPONSE_MAX (1024 * 1024)
 #define HTTP_READ_CHUNK_SIZE (64 * 1024)
 #define RAW_HTTP_CHUNK_SIZE (60 * 1024)
-
 typedef struct _LS_PORT {
     CRITICAL_SECTION lock;
+    HANDLE data_event;
     WCHAR name[PORT_NAME_CHARS];
     WCHAR host[PORT_HOST_CHARS];
     USHORT port;
+    WCHAR printer_name[PORT_NAME_CHARS];
+    DWORD job_id;
     uint8_t *response;
     DWORD response_len;
     DWORD response_pos;
+    uint8_t last_status[32];
+    BOOL have_last_status;
+    BOOL data_since_status;
 } LS_PORT;
 
-static MONITOR2 g_monitor2;
+typedef struct _LS_MONITOR2 {
+    MONITOR2 monitor;
+    DWORD(WINAPI *pfnPowerEvent)(HANDLE hMonitor, DWORD event, void *pSettings);
+} LS_MONITOR2;
 
-static size_t Align8(size_t value)
+static LS_MONITOR2 g_monitor2;
+
+static void *ResizeBuffer(void *buffer, size_t size)
 {
-    return (value + 7u) & ~(size_t)7u;
+    if (!buffer) {
+        return HeapAlloc(GetProcessHeap(), 0, size);
+    }
+    return HeapReAlloc(GetProcessHeap(), 0, buffer, size);
 }
 
 static BOOL ReadRegString(HKEY key, const WCHAR *name, WCHAR *out, DWORD out_chars)
@@ -142,21 +155,67 @@ static void ClearResponseLocked(LS_PORT *ctx)
     }
     ctx->response_len = 0;
     ctx->response_pos = 0;
+    if (ctx->data_event) {
+        ResetEvent(ctx->data_event);
+    }
+}
+
+static void RememberStatusLocked(LS_PORT *ctx, const uint8_t *data, DWORD length)
+{
+    DWORD i;
+
+    if (!data || length < 32) {
+        return;
+    }
+    for (i = 0; i + 32 <= length; i++) {
+        if (data[i] == 0x80 && data[i + 1] == 0x20 && data[i + 2] == 0x42 && data[i + 18] == 0) {
+            memcpy(ctx->last_status, data + i, 32);
+            ctx->have_last_status = TRUE;
+            return;
+        }
+    }
+}
+
+static BOOL IsStatusControlCommand(const uint8_t *data, DWORD length)
+{
+    if (!data) {
+        return FALSE;
+    }
+    if (length == 2 && data[0] == 0x1b && data[1] == 0x40) {
+        return TRUE;
+    }
+    if (length == 3 && data[0] == 0x1b && data[1] == 0x69 && data[2] == 0x53) {
+        return TRUE;
+    }
+    return FALSE;
 }
 
 static BOOL AppendResponseLocked(LS_PORT *ctx, const uint8_t *data, DWORD length)
 {
     uint8_t *buffer;
+    DWORD remaining;
 
     if (length == 0) {
         return TRUE;
+    }
+    RememberStatusLocked(ctx, data, length);
+    if (ctx->response_pos > 0) {
+        remaining = ctx->response_len - ctx->response_pos;
+        if (remaining > 0) {
+            memmove(ctx->response, ctx->response + ctx->response_pos, remaining);
+        }
+        ctx->response_len = remaining;
+        ctx->response_pos = 0;
+        if (remaining == 0 && ctx->response) {
+            HeapFree(GetProcessHeap(), 0, ctx->response);
+            ctx->response = NULL;
+        }
     }
     if (ctx->response_len > HTTP_RESPONSE_MAX - length) {
         SetLastError(ERROR_BUFFER_OVERFLOW);
         return FALSE;
     }
-    buffer = (uint8_t *)HeapReAlloc(
-        GetProcessHeap(), 0, ctx->response, (size_t)ctx->response_len + length);
+    buffer = (uint8_t *)ResizeBuffer(ctx->response, (size_t)ctx->response_len + length);
     if (!buffer) {
         SetLastError(ERROR_NOT_ENOUGH_MEMORY);
         return FALSE;
@@ -164,6 +223,9 @@ static BOOL AppendResponseLocked(LS_PORT *ctx, const uint8_t *data, DWORD length
     memcpy(buffer + ctx->response_len, data, length);
     ctx->response = buffer;
     ctx->response_len += length;
+    if (ctx->data_event) {
+        SetEvent(ctx->data_event);
+    }
     return TRUE;
 }
 
@@ -220,7 +282,7 @@ static BOOL ReadHttpBody(HINTERNET request, uint8_t **response, DWORD *response_
             SetLastError(ERROR_BUFFER_OVERFLOW);
             break;
         }
-        grown = (uint8_t *)HeapReAlloc(GetProcessHeap(), 0, buffer, (size_t)total + request_size);
+        grown = (uint8_t *)ResizeBuffer(buffer, (size_t)total + request_size);
         if (!grown) {
             SetLastError(ERROR_NOT_ENOUGH_MEMORY);
             break;
@@ -309,10 +371,19 @@ static BOOL OpenPortCommon(LPWSTR port_name, PHANDLE out_handle)
         return FALSE;
     }
     InitializeCriticalSection(&ctx->lock);
+    ctx->data_event = CreateEventW(NULL, FALSE, FALSE, NULL);
+    if (!ctx->data_event) {
+        DWORD error = GetLastError();
+        DeleteCriticalSection(&ctx->lock);
+        HeapFree(GetProcessHeap(), 0, ctx);
+        SetLastError(error);
+        return FALSE;
+    }
     wcsncpy(ctx->name, port_name, PORT_NAME_CHARS - 1);
     ctx->name[PORT_NAME_CHARS - 1] = 0;
 
     if (!ReadPortConfig(ctx)) {
+        CloseHandle(ctx->data_event);
         DeleteCriticalSection(&ctx->lock);
         HeapFree(GetProcessHeap(), 0, ctx);
         return FALSE;
@@ -360,8 +431,8 @@ static BOOL ReadPortNames(WCHAR **names_out, DWORD *count_out)
                     SetLastError(ERROR_NOT_ENOUGH_MEMORY);
                     return FALSE;
                 }
-                grown = (WCHAR *)HeapReAlloc(
-                    GetProcessHeap(), 0, names, new_capacity * PORT_NAME_CHARS * sizeof(WCHAR));
+                grown =
+                    (WCHAR *)ResizeBuffer(names, new_capacity * PORT_NAME_CHARS * sizeof(WCHAR));
                 if (!grown) {
                     RegCloseKey(ports_key);
                     if (names) {
@@ -389,63 +460,68 @@ static BOOL ReadPortNames(WCHAR **names_out, DWORD *count_out)
     return TRUE;
 }
 
-static size_t AddAlignedStringSize(size_t size, const WCHAR *text)
-{
-    return Align8(size) + (wcslen(text) + 1) * sizeof(WCHAR);
-}
-
 static size_t ComputePortsBufferSize(DWORD level, const WCHAR *names, DWORD count)
 {
     size_t struct_size = (level == 1) ? sizeof(PORT_INFO_1W) : sizeof(PORT_INFO_2W);
-    size_t size = Align8((size_t)count * struct_size);
+    size_t size = (size_t)count * struct_size;
 
     for (DWORD i = 0; i < count; i++) {
         const WCHAR *name = names + (size_t)i * PORT_NAME_CHARS;
-        size = AddAlignedStringSize(size, name);
+        size += (wcslen(name) + 1) * sizeof(WCHAR);
         if (level == 2) {
-            size = AddAlignedStringSize(size, MONITOR_NAME);
-            size = AddAlignedStringSize(size, PORT_DESCRIPTION);
+            size += (wcslen(MONITOR_NAME) + 1) * sizeof(WCHAR);
+            size += (wcslen(PORT_DESCRIPTION) + 1) * sizeof(WCHAR);
         }
     }
     return size;
 }
 
-static WCHAR *PlaceAlignedString(LPBYTE buffer, size_t *offset, const WCHAR *text)
+static WCHAR *PushString(LPBYTE buffer, LPBYTE *bottom, const WCHAR *text)
 {
     size_t bytes = (wcslen(text) + 1) * sizeof(WCHAR);
     WCHAR *dst;
 
-    *offset = Align8(*offset);
-    dst = (WCHAR *)(buffer + *offset);
+    if ((size_t)(*bottom - buffer) < bytes) {
+        return NULL;
+    }
+    *bottom -= bytes;
+    dst = (WCHAR *)(*bottom);
     memcpy(dst, text, bytes);
-    *offset += bytes;
     return dst;
 }
 
-static void FillPortInfo1(LPBYTE buffer, const WCHAR *names, DWORD count)
+static BOOL FillPortInfo1(LPBYTE buffer, DWORD cbBuf, const WCHAR *names, DWORD count)
 {
     PORT_INFO_1W *info = (PORT_INFO_1W *)buffer;
-    size_t offset = Align8((size_t)count * sizeof(PORT_INFO_1W));
+    LPBYTE bottom = buffer + cbBuf;
 
     for (DWORD i = 0; i < count; i++) {
         const WCHAR *name = names + (size_t)i * PORT_NAME_CHARS;
-        info[i].pName = PlaceAlignedString(buffer, &offset, name);
+        info[i].pName = PushString(buffer, &bottom, name);
+        if (!info[i].pName) {
+            return FALSE;
+        }
     }
+    return TRUE;
 }
 
-static void FillPortInfo2(LPBYTE buffer, const WCHAR *names, DWORD count)
+static BOOL FillPortInfo2(LPBYTE buffer, DWORD cbBuf, const WCHAR *names, DWORD count)
 {
     PORT_INFO_2W *info = (PORT_INFO_2W *)buffer;
-    size_t offset = Align8((size_t)count * sizeof(PORT_INFO_2W));
+    LPBYTE bottom = buffer + cbBuf;
 
     for (DWORD i = 0; i < count; i++) {
         const WCHAR *name = names + (size_t)i * PORT_NAME_CHARS;
-        info[i].pPortName = PlaceAlignedString(buffer, &offset, name);
-        info[i].pMonitorName = PlaceAlignedString(buffer, &offset, MONITOR_NAME);
-        info[i].pDescription = PlaceAlignedString(buffer, &offset, PORT_DESCRIPTION);
+        info[i].pPortName = PushString(buffer, &bottom, name);
+        info[i].pMonitorName = PushString(buffer, &bottom, MONITOR_NAME);
+        info[i].pDescription = PushString(buffer, &bottom, PORT_DESCRIPTION);
+        if (!info[i].pPortName || !info[i].pMonitorName || !info[i].pDescription) {
+            return FALSE;
+        }
         info[i].fPortType = PORT_TYPE_WRITE | PORT_TYPE_READ | PORT_TYPE_NET_ATTACHED;
         info[i].Reserved = 0;
     }
+    return TRUE;
 }
 
 static BOOL WINAPI PMEnumPorts(HANDLE hMonitor,
@@ -483,16 +559,23 @@ static BOOL WINAPI PMEnumPorts(HANDLE hMonitor,
         return FALSE;
     }
     *pcbNeeded = (DWORD)needed;
-    if (!pPorts || (size_t)cbBuf < needed) {
+    if ((size_t)cbBuf < needed || (needed > 0 && !pPorts)) {
         HeapFree(GetProcessHeap(), 0, names);
         SetLastError(ERROR_INSUFFICIENT_BUFFER);
         return FALSE;
     }
-
-    if (Level == 1) {
-        FillPortInfo1(pPorts, names, count);
-    } else {
-        FillPortInfo2(pPorts, names, count);
+    if (needed > 0) {
+        BOOL filled;
+        if (Level == 1) {
+            filled = FillPortInfo1(pPorts, cbBuf, names, count);
+        } else {
+            filled = FillPortInfo2(pPorts, cbBuf, names, count);
+        }
+        if (!filled) {
+            HeapFree(GetProcessHeap(), 0, names);
+            SetLastError(ERROR_INSUFFICIENT_BUFFER);
+            return FALSE;
+        }
     }
     HeapFree(GetProcessHeap(), 0, names);
     *pcReturned = count;
@@ -519,13 +602,56 @@ static BOOL WINAPI PMOpenPortEx(HANDLE hMonitor,
     return OpenPortCommon(pPortName, pHandle);
 }
 
+static BOOL EndPrintJobOnPrinter(LPWSTR printer_name, DWORD job_id)
+{
+    PRINTER_DEFAULTSW defaults;
+    HANDLE token = NULL;
+    HANDLE printer = NULL;
+    BOOL ok = FALSE;
+    DWORD step_error = ERROR_SUCCESS;
+
+    if (!printer_name || !printer_name[0] || job_id == 0) {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    defaults.pDatatype = NULL;
+    defaults.pDevMode = NULL;
+    defaults.DesiredAccess = PRINTER_ALL_ACCESS;
+
+    token = RevertToPrinterSelf();
+    if (!token || token == INVALID_HANDLE_VALUE) {
+        SetLastError(ERROR_ACCESS_DENIED);
+        return FALSE;
+    }
+    if (!OpenPrinterW(printer_name, &printer, &defaults)) {
+        step_error = GetLastError();
+    } else {
+        if (!SetJobW(printer, job_id, 0, NULL, JOB_CONTROL_SENT_TO_PRINTER)) {
+            step_error = GetLastError();
+            ok = FALSE;
+        } else {
+            ok = TRUE;
+        }
+        ClosePrinter(printer);
+    }
+    if (!ImpersonatePrinterClient(token)) {
+        DWORD imp_error = GetLastError();
+        if (step_error == ERROR_SUCCESS) {
+            step_error = imp_error;
+        }
+        ok = FALSE;
+    }
+    if (step_error != ERROR_SUCCESS) {
+        SetLastError(step_error);
+    }
+    return ok;
+}
+
 static BOOL WINAPI
 PMStartDocPort(HANDLE hPort, LPWSTR pPrinterName, DWORD JobId, DWORD Level, LPBYTE pDocInfo)
 {
     LS_PORT *ctx = (LS_PORT *)hPort;
 
-    (void)pPrinterName;
-    (void)JobId;
     (void)Level;
     (void)pDocInfo;
     if (!ctx) {
@@ -533,7 +659,16 @@ PMStartDocPort(HANDLE hPort, LPWSTR pPrinterName, DWORD JobId, DWORD Level, LPBY
         return FALSE;
     }
     EnterCriticalSection(&ctx->lock);
+    ctx->job_id = JobId;
+    ctx->printer_name[0] = 0;
+    if (pPrinterName) {
+        wcsncpy(ctx->printer_name, pPrinterName, PORT_NAME_CHARS - 1);
+        ctx->printer_name[PORT_NAME_CHARS - 1] = 0;
+    }
     ClearResponseLocked(ctx);
+    ctx->have_last_status = FALSE;
+    ctx->data_since_status = FALSE;
+    memset(ctx->last_status, 0, sizeof(ctx->last_status));
     LeaveCriticalSection(&ctx->lock);
     return TRUE;
 }
@@ -552,7 +687,6 @@ static BOOL WINAPI PMWritePort(HANDLE hPort, LPBYTE pBuffer, DWORD cbBuf, LPDWOR
     }
 
     EnterCriticalSection(&ctx->lock);
-    ClearResponseLocked(ctx);
     while (offset < cbBuf) {
         DWORD chunk = cbBuf - offset;
         uint8_t *response = NULL;
@@ -566,6 +700,9 @@ static BOOL WINAPI PMWritePort(HANDLE hPort, LPBYTE pBuffer, DWORD cbBuf, LPDWOR
             ClearResponseLocked(ctx);
             LeaveCriticalSection(&ctx->lock);
             return FALSE;
+        }
+        if (!IsStatusControlCommand(pBuffer + offset, chunk)) {
+            ctx->data_since_status = TRUE;
         }
         offset += chunk;
         if (!AppendResponseLocked(ctx, response, response_length)) {
@@ -589,6 +726,7 @@ static BOOL WINAPI PMWritePort(HANDLE hPort, LPBYTE pBuffer, DWORD cbBuf, LPDWOR
 static BOOL WINAPI PMReadPort(HANDLE hPort, LPBYTE pBuffer, DWORD cbBuffer, LPDWORD pcbRead)
 {
     LS_PORT *ctx = (LS_PORT *)hPort;
+    DWORD wait_result;
 
     if (pcbRead) {
         *pcbRead = 0;
@@ -602,30 +740,138 @@ static BOOL WINAPI PMReadPort(HANDLE hPort, LPBYTE pBuffer, DWORD cbBuffer, LPDW
     if (ctx->response && ctx->response_pos < ctx->response_len) {
         DWORD available = ctx->response_len - ctx->response_pos;
         DWORD count = available < cbBuffer ? available : cbBuffer;
+
         memcpy(pBuffer, ctx->response + ctx->response_pos, count);
         ctx->response_pos += count;
         *pcbRead = count;
+        if (ctx->response_pos >= ctx->response_len) {
+            ResetEvent(ctx->data_event);
+        }
+        LeaveCriticalSection(&ctx->lock);
+        return TRUE;
+    }
+
+    if (ctx->job_id != 0) {
+        static const uint8_t status_cmd[] = {0x1b, 0x69, 0x53};
+        uint8_t *probe_response = NULL;
+        DWORD probe_length = 0;
+
+        if (HttpPostRaw(ctx, status_cmd, sizeof(status_cmd), &probe_response, &probe_length)) {
+            if (probe_length > 0 && probe_response) {
+                BOOL have_non_normal = FALSE;
+                BOOL have_phase_done = FALSE;
+                BOOL have_error = FALSE;
+                DWORD i;
+
+                for (i = 0; i + 32 <= probe_length; i++) {
+                    if (probe_response[i] == 0x80 && probe_response[i + 1] == 0x20 &&
+                        probe_response[i + 2] == 0x42) {
+                        uint8_t status_type = probe_response[i + 18];
+                        uint8_t phase_type = probe_response[i + 19];
+                        uint16_t error = (uint16_t)probe_response[i + 8] |
+                            ((uint16_t)probe_response[i + 9] << 8);
+
+                        if (status_type != 0) {
+                            have_non_normal = TRUE;
+                        }
+                        if (status_type == 6 && phase_type == 0) {
+                            have_phase_done = TRUE;
+                        }
+                        if (error != 0) {
+                            have_error = TRUE;
+                        }
+                        i += 31;
+                    }
+                }
+
+                if (AppendResponseLocked(ctx, probe_response, probe_length)) {
+                    if (ctx->data_since_status) {
+                        if (!have_non_normal && !have_error && ctx->have_last_status) {
+                            uint8_t synthetic[32];
+
+                            memcpy(synthetic, ctx->last_status, sizeof(synthetic));
+                            synthetic[8] = 0;
+                            synthetic[9] = 0;
+                            synthetic[18] = 6;
+                            synthetic[19] = 0;
+                            synthetic[20] = 0;
+                            synthetic[21] = 0;
+                            AppendResponseLocked(ctx, synthetic, sizeof(synthetic));
+                            ctx->data_since_status = FALSE;
+                        } else if (have_phase_done || have_error) {
+                            ctx->data_since_status = FALSE;
+                        }
+                    }
+                    if (ctx->response_pos < ctx->response_len) {
+                        DWORD available = ctx->response_len - ctx->response_pos;
+                        DWORD count = available < cbBuffer ? available : cbBuffer;
+
+                        memcpy(pBuffer, ctx->response + ctx->response_pos, count);
+                        ctx->response_pos += count;
+                        *pcbRead = count;
+                        if (ctx->response_pos >= ctx->response_len) {
+                            ResetEvent(ctx->data_event);
+                        }
+                        if (probe_response) {
+                            HeapFree(GetProcessHeap(), 0, probe_response);
+                        }
+                        LeaveCriticalSection(&ctx->lock);
+                        return TRUE;
+                    }
+                }
+            }
+        }
+        if (probe_response) {
+            HeapFree(GetProcessHeap(), 0, probe_response);
+        }
+    }
+    LeaveCriticalSection(&ctx->lock);
+
+    wait_result = WaitForSingleObject(ctx->data_event, EMPTY_READ_WAIT_MS);
+    if (wait_result == WAIT_FAILED) {
+        return FALSE;
+    }
+    if (wait_result == WAIT_TIMEOUT) {
+        return TRUE;
+    }
+
+    EnterCriticalSection(&ctx->lock);
+    if (ctx->response && ctx->response_pos < ctx->response_len) {
+        DWORD available = ctx->response_len - ctx->response_pos;
+        DWORD count = available < cbBuffer ? available : cbBuffer;
+
+        memcpy(pBuffer, ctx->response + ctx->response_pos, count);
+        ctx->response_pos += count;
+        *pcbRead = count;
+        if (ctx->response_pos >= ctx->response_len) {
+            ResetEvent(ctx->data_event);
+        }
         LeaveCriticalSection(&ctx->lock);
         return TRUE;
     }
     LeaveCriticalSection(&ctx->lock);
-
-    Sleep(EMPTY_READ_WAIT_MS);
     return TRUE;
 }
 
 static BOOL WINAPI PMEndDocPort(HANDLE hPort)
 {
     LS_PORT *ctx = (LS_PORT *)hPort;
+    WCHAR printer_name[PORT_NAME_CHARS];
+    DWORD job_id;
 
     if (!ctx) {
         SetLastError(ERROR_INVALID_HANDLE);
         return FALSE;
     }
     EnterCriticalSection(&ctx->lock);
-    ClearResponseLocked(ctx);
+    wcsncpy(printer_name, ctx->printer_name, PORT_NAME_CHARS - 1);
+    printer_name[PORT_NAME_CHARS - 1] = 0;
+    job_id = ctx->job_id;
+    ctx->printer_name[0] = 0;
+    ctx->job_id = 0;
+    ctx->data_since_status = FALSE;
     LeaveCriticalSection(&ctx->lock);
-    return TRUE;
+    return EndPrintJobOnPrinter(printer_name, job_id);
 }
 
 static BOOL WINAPI PMClosePort(HANDLE hPort)
@@ -638,6 +884,7 @@ static BOOL WINAPI PMClosePort(HANDLE hPort)
     EnterCriticalSection(&ctx->lock);
     ClearResponseLocked(ctx);
     LeaveCriticalSection(&ctx->lock);
+    CloseHandle(ctx->data_event);
     DeleteCriticalSection(&ctx->lock);
     HeapFree(GetProcessHeap(), 0, ctx);
     return TRUE;
@@ -649,18 +896,6 @@ static BOOL WINAPI PMAddPort(HANDLE hMonitor, LPWSTR pName, HWND hWnd, LPWSTR pM
     (void)pName;
     (void)hWnd;
     (void)pMonitorName;
-    SetLastError(ERROR_NOT_SUPPORTED);
-    return FALSE;
-}
-
-static BOOL WINAPI
-PMAddPortEx(HANDLE hMonitor, LPWSTR pName, DWORD Level, LPBYTE lpBuffer, LPWSTR lpMonitorName)
-{
-    (void)hMonitor;
-    (void)pName;
-    (void)Level;
-    (void)lpBuffer;
-    (void)lpMonitorName;
     SetLastError(ERROR_NOT_SUPPORTED);
     return FALSE;
 }
@@ -771,30 +1006,30 @@ LPMONITOR2 WINAPI InitializePrintMonitor2(PMONITORINIT pMonitorInit, PHANDLE phM
 {
     (void)pMonitorInit;
     ZeroMemory(&g_monitor2, sizeof(g_monitor2));
-    g_monitor2.cbSize = sizeof(g_monitor2);
-    g_monitor2.pfnEnumPorts = PMEnumPorts;
-    g_monitor2.pfnOpenPort = PMOpenPort;
-    g_monitor2.pfnOpenPortEx = PMOpenPortEx;
-    g_monitor2.pfnStartDocPort = PMStartDocPort;
-    g_monitor2.pfnWritePort = PMWritePort;
-    g_monitor2.pfnReadPort = PMReadPort;
-    g_monitor2.pfnEndDocPort = PMEndDocPort;
-    g_monitor2.pfnClosePort = PMClosePort;
-    g_monitor2.pfnAddPort = PMAddPort;
-    g_monitor2.pfnAddPortEx = PMAddPortEx;
-    g_monitor2.pfnConfigurePort = PMConfigurePort;
-    g_monitor2.pfnDeletePort = PMDeletePort;
-    g_monitor2.pfnGetPrinterDataFromPort = PMGetPrinterDataFromPort;
-    g_monitor2.pfnSetPortTimeOuts = PMSetPortTimeOuts;
-    g_monitor2.pfnXcvOpenPort = PMXcvOpenPort;
-    g_monitor2.pfnXcvDataPort = PMXcvDataPort;
-    g_monitor2.pfnXcvClosePort = PMXcvClosePort;
-    g_monitor2.pfnShutdown = PMShutdown;
+    g_monitor2.monitor.cbSize = sizeof(g_monitor2);
+    g_monitor2.monitor.pfnEnumPorts = PMEnumPorts;
+    g_monitor2.monitor.pfnOpenPort = PMOpenPort;
+    g_monitor2.monitor.pfnOpenPortEx = PMOpenPortEx;
+    g_monitor2.monitor.pfnStartDocPort = PMStartDocPort;
+    g_monitor2.monitor.pfnWritePort = PMWritePort;
+    g_monitor2.monitor.pfnReadPort = PMReadPort;
+    g_monitor2.monitor.pfnEndDocPort = PMEndDocPort;
+    g_monitor2.monitor.pfnClosePort = PMClosePort;
+    g_monitor2.monitor.pfnAddPort = PMAddPort;
+    g_monitor2.monitor.pfnAddPortEx = NULL;
+    g_monitor2.monitor.pfnConfigurePort = PMConfigurePort;
+    g_monitor2.monitor.pfnDeletePort = PMDeletePort;
+    g_monitor2.monitor.pfnGetPrinterDataFromPort = PMGetPrinterDataFromPort;
+    g_monitor2.monitor.pfnSetPortTimeOuts = PMSetPortTimeOuts;
+    g_monitor2.monitor.pfnXcvOpenPort = PMXcvOpenPort;
+    g_monitor2.monitor.pfnXcvDataPort = PMXcvDataPort;
+    g_monitor2.monitor.pfnXcvClosePort = PMXcvClosePort;
+    g_monitor2.monitor.pfnShutdown = PMShutdown;
 
     if (phMonitor) {
-        *phMonitor = (HANDLE)&g_monitor2;
+        *phMonitor = (HANDLE)&g_monitor2.monitor;
     }
-    return &g_monitor2;
+    return &g_monitor2.monitor;
 }
 
 PMONITORUI WINAPI InitializePrintMonitorUI(VOID)

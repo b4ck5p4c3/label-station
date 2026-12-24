@@ -2,7 +2,7 @@
 
 <img src="docs/meow.jpg" alt="Label Station" width="50%" height="50%">
 
-A network adapter for Xprinter XP-365B and Brother PT-2430PC printers at the B4CKSP4CE hackerspace.
+A wireless label printing station for Xprinter XP-365B and Brother PT-2430PC printers at the B4CKSP4CE hackerspace.
 
 ## Hardware
 

@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Diagnostics;
 using System.Drawing;
 using System.Globalization;
 using System.IO;
@@ -398,15 +397,15 @@ internal sealed class LabelStationClient : IDisposable
         }
         catch (OperationCanceledException)
         {
-            return new CheckResult(StatusKind.Unreachable, "LabelStation unreachable", "timed out");
+            return new CheckResult(StatusKind.Unreachable, "Label Station unavailable", "timed out");
         }
         catch (HttpRequestException ex)
         {
-            return new CheckResult(StatusKind.Unreachable, "LabelStation unreachable", Describe(ex));
+            return new CheckResult(StatusKind.Unreachable, "Label Station unavailable", Describe(ex));
         }
         catch (Exception ex)
         {
-            return new CheckResult(StatusKind.Unreachable, "LabelStation unreachable", Describe(ex));
+            return new CheckResult(StatusKind.Unreachable, "Label Station unavailable", Describe(ex));
         }
     }
 
@@ -419,32 +418,32 @@ internal sealed class LabelStationClient : IDisposable
             bool parsed = TryFindConnected(body, length, out bool connected);
             if (!truncated && parsed && connected)
             {
-                return new CheckResult(StatusKind.Ok, "LabelStation: OK", string.Empty);
+                return new CheckResult(StatusKind.Ok, "P-touch connected", string.Empty);
             }
 
             if (!truncated && parsed)
             {
-                return new CheckResult(StatusKind.Disconnected, "Printer not connected", "HTTP 200");
+                return new CheckResult(StatusKind.Disconnected, "P-touch disconnected", string.Empty);
             }
 
             string detail = truncated ? "HTTP 200, response too large" : "HTTP 200, unexpected JSON";
-            return new CheckResult(StatusKind.BadResponse, "Bad response from LabelStation", detail);
+            return new CheckResult(StatusKind.BadResponse, "Bad response from Label Station", detail);
         }
 
         switch (httpStatus)
         {
             case 503:
-                return new CheckResult(StatusKind.Disconnected, "Printer not connected", "HTTP 503");
+                return new CheckResult(StatusKind.Disconnected, "P-touch disconnected", string.Empty);
             case 504:
-                return new CheckResult(StatusKind.HttpError, "Printer busy or timed out", "HTTP 504");
+                return new CheckResult(StatusKind.HttpError, "P-touch busy or timed out", string.Empty);
             case 502:
-                return new CheckResult(StatusKind.HttpError, "Printer communication failed", "HTTP 502");
+                return new CheckResult(StatusKind.HttpError, "P-touch communication failed", string.Empty);
             case 400:
-                return new CheckResult(StatusKind.BadResponse, "Bad response from LabelStation", "HTTP 400");
+                return new CheckResult(StatusKind.BadResponse, "Bad response from Label Station", "HTTP 400");
             default:
                 return new CheckResult(
                     StatusKind.BadResponse,
-                    "Unexpected response from LabelStation",
+                    "Unexpected response from Label Station",
                     $"HTTP {httpStatus}");
         }
     }
@@ -768,7 +767,7 @@ internal sealed class SettingsForm : Form
 internal sealed class MonitorContext : ApplicationContext
 {
     private const string AppName = "LabelStation Monitor";
-    private const string CheckingTitle = "Checking LabelStation...";
+    private const string CheckingTitle = "Checking Label Station...";
 
     private readonly object _lock = new object();
     private readonly LabelStationClient _client = new LabelStationClient();
@@ -848,7 +847,6 @@ internal sealed class MonitorContext : ApplicationContext
             new ToolStripSeparator(),
             new ToolStripMenuItem("Check now", null, (_, _) => StartManualCheck()),
             new ToolStripMenuItem("Edit settings...", null, (_, _) => OpenSettingsDialog()),
-            new ToolStripMenuItem("Open Web UI", null, (_, _) => OpenWebUi()),
             new ToolStripSeparator(),
             new ToolStripMenuItem("Exit", null, (_, _) => RequestExit()),
         });
@@ -881,7 +879,7 @@ internal sealed class MonitorContext : ApplicationContext
                 }
                 catch (Exception ex)
                 {
-                    result = new CheckResult(StatusKind.Unreachable, "LabelStation unreachable", ex.Message);
+                    result = new CheckResult(StatusKind.Unreachable, "Label Station unavailable", ex.Message);
                 }
 
                 bool applied = false;
@@ -1128,40 +1126,6 @@ internal sealed class MonitorContext : ApplicationContext
         catch (InvalidOperationException)
         {
             ExitThread();
-        }
-    }
-
-    private void OpenWebUi()
-    {
-        if (_cleanedUp)
-        {
-            return;
-        }
-
-        Settings settings;
-        lock (_lock)
-        {
-            settings = _settings.Clone();
-        }
-
-        string url = settings.Port == 80
-            ? $"http://{settings.Host}/"
-            : $"http://{settings.Host}:{settings.Port}/";
-
-        try
-        {
-            Process.Start(new ProcessStartInfo(url)
-            {
-                UseShellExecute = true,
-            });
-        }
-        catch (Exception)
-        {
-            MessageBox.Show(
-                $"Could not open the LabelStation web interface:\n{url}",
-                AppName,
-                MessageBoxButtons.OK,
-                MessageBoxIcon.Error);
         }
     }
 

@@ -8,8 +8,9 @@ Installs or updates the LabelStation port monitor and PT-2430PC queue.
 Installs labelstation_portmon.dll (x64, user-mode) as a Windows print port
 monitor, registers a PTLAN_* port pointing at the LabelStation HTTP API
 (/peetouch/raw), and creates a Brother PT-2430PC queue on it with
-bidirectional support enabled. Safe to rerun to update the DLL and port
-settings.
+bidirectional support enabled. Copies the tray monitor to Program Files,
+configures its host/port and autostart, and launches it. Safe to rerun to
+update the DLL, port, and tray monitor settings.
 
 .PARAMETER PrinterHost
 IPv4 address or DNS hostname of the LabelStation ESP32.
@@ -50,6 +51,12 @@ $script:MonitorName = 'LabelStation Raw TCP'
 $script:MonitorDllName = 'labelstation_portmon.dll'
 $script:MonitorRegPath = "HKLM:\SYSTEM\CurrentControlSet\Control\Print\Monitors\$($script:MonitorName)"
 $script:PrinterAttributeEnableBidi = 0x0800
+$script:TrayProcessName = 'labelstation_monitor'
+$script:TrayExeName = 'labelstation_monitor.exe'
+$script:TrayConfigName = 'labelstation_monitor.exe.config'
+$script:TrayConfigRegPath = 'HKCU:\Software\LabelStation\Monitor'
+$script:TrayRunRegPath = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+$script:TrayRunValueName = 'LabelStationMonitor'
 
 if (-not ('LabelStationPortMonitorNative' -as [type])) {
 Add-Type -TypeDefinition @'
@@ -138,6 +145,147 @@ function Resolve-PortMonitorDll {
     throw "$($script:MonitorDllName) not found under windows/driver. Run 'make -C windows/driver' or pass -DllPath."
 }
 
+function Stop-SpoolerForMonitorUpdate {
+    Stop-Service -Name Spooler -Force -ErrorAction SilentlyContinue
+    $deadline = (Get-Date).AddSeconds(10)
+    while ((Get-Service -Name Spooler).Status -ne 'Stopped' -and (Get-Date) -lt $deadline) {
+        Start-Sleep -Milliseconds 200
+    }
+    if ((Get-Service -Name Spooler).Status -ne 'Stopped') {
+        Stop-Service -Name Spooler -Force
+    }
+    foreach ($processName in @('splwow64', 'PrintIsolationHost', 'printfilterpipelinesvc')) {
+        Get-Process -Name $processName -ErrorAction SilentlyContinue |
+            Stop-Process -Force -ErrorAction SilentlyContinue
+    }
+}
+
+function Get-FileLockingProcesses([string]$Path) {
+    $holders = @()
+    foreach ($process in Get-Process -ErrorAction SilentlyContinue) {
+        try {
+            foreach ($module in $process.Modules) {
+                if ($module.FileName -ieq $Path) {
+                    $holders += "$($process.ProcessName)($($process.Id))"
+                    break
+                }
+            }
+        } catch {
+        }
+    }
+    return $holders
+}
+
+function Copy-PortMonitorFile([string]$Source, [string]$Destination) {
+    for ($attempt = 1; $attempt -le 15; $attempt++) {
+        try {
+            Copy-Item -LiteralPath $Source -Destination $Destination -Force -ErrorAction Stop
+            return
+        } catch {
+            if ($attempt -eq 15) {
+                $holders = @(Get-FileLockingProcesses -Path $Destination)
+                $holderText = if ($holders.Count -gt 0) {
+                    " Held by: $($holders -join ', ')."
+                } else {
+                    ' Close P-touch Editor and other printing apps, or reboot, then rerun.'
+                }
+                throw "Could not replace '$Destination': file is in use.$holderText Last error: $($_.Exception.Message)"
+            }
+            Start-Sleep -Milliseconds 500
+        }
+    }
+}
+
+function Copy-InstallFile([string]$Source, [string]$Destination) {
+    for ($attempt = 1; $attempt -le 15; $attempt++) {
+        try {
+            Copy-Item -LiteralPath $Source -Destination $Destination -Force -ErrorAction Stop
+            return
+        } catch {
+            if ($attempt -eq 15) {
+                throw "Could not copy '$Source' to '$Destination': $($_.Exception.Message)"
+            }
+            Start-Sleep -Milliseconds 300
+        }
+    }
+}
+
+function Resolve-TrayMonitorExe {
+    foreach ($candidate in @(
+        (Join-Path $PSScriptRoot "app\bin\Release\net48\$($script:TrayExeName)"),
+        (Join-Path $PSScriptRoot "app\$($script:TrayExeName)"),
+        (Join-Path $PSScriptRoot $script:TrayExeName)
+    )) {
+        if (Test-Path -LiteralPath $candidate) {
+            return (Resolve-Path -LiteralPath $candidate).Path
+        }
+    }
+    return $null
+}
+
+function Install-TrayMonitor {
+    param(
+        [Parameter(Mandatory = $true)][string]$SourceExe,
+        [Parameter(Mandatory = $true)][string]$Address,
+        [Parameter(Mandatory = $true)][int]$Number
+    )
+
+    $installDir = Join-Path $env:ProgramFiles 'LabelStation'
+    New-Item -ItemType Directory -Force -Path $installDir | Out-Null
+    $destinationExe = Join-Path $installDir $script:TrayExeName
+    $destinationConfig = Join-Path $installDir $script:TrayConfigName
+    $sourceConfig = "$SourceExe.config"
+
+    Get-Process -Name $script:TrayProcessName -ErrorAction SilentlyContinue |
+        Stop-Process -Force -ErrorAction SilentlyContinue
+    Start-Sleep -Milliseconds 300
+
+    Copy-InstallFile -Source $SourceExe -Destination $destinationExe
+    if (Test-Path -LiteralPath $sourceConfig) {
+        Copy-InstallFile -Source $sourceConfig -Destination $destinationConfig
+    }
+
+    $pollInterval = 5
+    $existing = Get-ItemProperty -LiteralPath $script:TrayConfigRegPath -ErrorAction SilentlyContinue
+    $existingInterval = 0
+    if ($existing -and $null -ne $existing.PollIntervalSeconds) {
+        [void][int]::TryParse([string]$existing.PollIntervalSeconds, [ref]$existingInterval)
+    }
+    if ($existingInterval -ge 1 -and $existingInterval -le 3600) {
+        $pollInterval = $existingInterval
+    }
+
+    New-Item -Path $script:TrayConfigRegPath -Force | Out-Null
+    New-ItemProperty -LiteralPath $script:TrayConfigRegPath -Name 'Host' -Value $Address -PropertyType String -Force | Out-Null
+    New-ItemProperty -LiteralPath $script:TrayConfigRegPath -Name 'Port' -Value $Number -PropertyType DWord -Force | Out-Null
+    New-ItemProperty -LiteralPath $script:TrayConfigRegPath -Name 'PollIntervalSeconds' -Value $pollInterval -PropertyType DWord -Force | Out-Null
+    New-ItemProperty -LiteralPath $script:TrayConfigRegPath -Name 'Autostart' -Value 1 -PropertyType DWord -Force | Out-Null
+
+    New-Item -Path $script:TrayRunRegPath -Force | Out-Null
+    New-ItemProperty -LiteralPath $script:TrayRunRegPath -Name $script:TrayRunValueName -Value ('"{0}"' -f $destinationExe) -PropertyType String -Force | Out-Null
+
+    Write-Host "Installed tray monitor: $destinationExe"
+    return $destinationExe
+}
+
+function Start-TrayMonitor([string]$ExePath) {
+    $explorer = Join-Path $env:WINDIR 'explorer.exe'
+    try {
+        Start-Process -FilePath $explorer -ArgumentList ('"{0}"' -f $ExePath) -ErrorAction Stop | Out-Null
+    } catch {
+    }
+    $deadline = (Get-Date).AddSeconds(5)
+    while ((Get-Date) -lt $deadline) {
+        if (Get-Process -Name $script:TrayProcessName -ErrorAction SilentlyContinue) {
+            Write-Host "Started tray monitor: $ExePath"
+            return
+        }
+        Start-Sleep -Milliseconds 200
+    }
+    Start-Process -FilePath $ExePath | Out-Null
+    Write-Host "Started tray monitor: $ExePath"
+}
+
 function Install-PortMonitor {
     param([Parameter(Mandatory = $true)][string]$SourceDll)
 
@@ -146,10 +294,10 @@ function Install-PortMonitor {
     New-Item -ItemType Directory -Force -Path $spoolDrivers | Out-Null
     $spoolDll = Join-Path $spoolDrivers $script:MonitorDllName
 
-    Stop-Service -Name Spooler -Force
+    Stop-SpoolerForMonitorUpdate
     try {
-        Copy-Item -LiteralPath $SourceDll -Destination $spoolDll -Force
-        Copy-Item -LiteralPath $SourceDll -Destination (Join-Path $system32 $script:MonitorDllName) -Force
+        Copy-PortMonitorFile -Source $SourceDll -Destination $spoolDll
+        Copy-PortMonitorFile -Source $SourceDll -Destination (Join-Path $system32 $script:MonitorDllName)
     } finally {
         Start-Service -Name Spooler
     }
@@ -197,11 +345,30 @@ function Register-LabelStationPort {
 
     $portsRoot = Join-Path $script:MonitorRegPath 'Ports'
     $portKey = Join-Path $portsRoot $Name
+    New-Item -Path $portsRoot -Force | Out-Null
     New-Item -Path $portKey -Force | Out-Null
     New-ItemProperty -LiteralPath $portKey -Name 'IPAddress' -Value $Address -PropertyType String -Force | Out-Null
     New-ItemProperty -LiteralPath $portKey -Name 'HostName' -Value $Address -PropertyType String -Force | Out-Null
     New-ItemProperty -LiteralPath $portKey -Name 'PortNumber' -Value $Number -PropertyType DWord -Force | Out-Null
     Write-Host "Registered port '$Name' -> http://${Address}:${Number}/peetouch/raw"
+}
+
+function Wait-PrinterPort([string]$Name, [int]$TimeoutSeconds = 5) {
+    $script:LastPrinterPortError = $null
+    $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
+    do {
+        $port = $null
+        try {
+            $port = Get-PrinterPort -Name $Name -ErrorAction Stop
+        } catch {
+            $script:LastPrinterPortError = $_.Exception.Message
+        }
+        if ($port) {
+            return $port
+        }
+        Start-Sleep -Milliseconds 250
+    } while ((Get-Date) -lt $deadline)
+    return $null
 }
 
 function Resolve-PrinterRegistryPath([string]$Name) {
@@ -245,6 +412,9 @@ function Enable-PrinterBidiSupport([string]$Name) {
 if (-not (Test-IsAdministrator)) {
     throw 'Run this script from an elevated (Administrator) PowerShell window.'
 }
+if (-not [Environment]::Is64BitProcess) {
+    throw 'Run this script from 64-bit PowerShell (%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe).'
+}
 
 $PrinterIP = Resolve-PrinterIPv4 -HostOrAddress $PrinterHost
 $sourceDll = Resolve-PortMonitorDll
@@ -276,9 +446,35 @@ Write-Host "Using installed driver: $DriverName"
 
 Stop-Service -Name Spooler -Force
 Start-Service -Name Spooler
-
-$existingPort = Get-PrinterPort -Name $PortName -ErrorAction SilentlyContinue
-if ($existingPort -and $existingPort.PortMonitor -and $existingPort.PortMonitor -ne $script:MonitorName) {
+$existingPort = Wait-PrinterPort -Name $PortName -TimeoutSeconds 5
+if (-not $existingPort) {
+    Write-Warning "Port '$PortName' is not visible to the spooler yet; restarting spooler once more."
+    Restart-Service -Name Spooler -Force
+    $existingPort = Wait-PrinterPort -Name $PortName -TimeoutSeconds 5
+}
+if (-not $existingPort) {
+    $monitorDll = Get-ItemProperty -LiteralPath $script:MonitorRegPath -Name 'Driver' -ErrorAction SilentlyContinue
+    $driverValue = if ($monitorDll) { $monitorDll.Driver } else { '<missing>' }
+    $systemDll = Join-Path $env:WINDIR 'System32\labelstation_portmon.dll'
+    $spoolDll = Join-Path $env:WINDIR 'System32\spool\drivers\x64\3\labelstation_portmon.dll'
+    $lines = @(
+        "Custom port '$PortName' is not visible to the spooler.",
+        "Monitor key: $($script:MonitorRegPath) (Driver='$driverValue').",
+        "Monitor DLL: System32=$(Test-Path -LiteralPath $systemDll), spool=$(Test-Path -LiteralPath $spoolDll)."
+    )
+    if ($script:LastPrinterPortError) {
+        $lines += "Get-PrinterPort: $($script:LastPrinterPortError)"
+    }
+    try {
+        $events = Get-WinEvent -FilterHashtable @{ LogName = 'Microsoft-Windows-PrintService/Admin'; StartTime = (Get-Date).AddMinutes(-2) } -MaxEvents 5 -ErrorAction Stop
+        foreach ($event in $events) {
+            $lines += "Spooler event $($event.Id): $($event.Message -replace '\s+', ' ')"
+        }
+    } catch {
+    }
+    throw ($lines -join "`n")
+}
+if ($existingPort.PortMonitor -and $existingPort.PortMonitor -ne $script:MonitorName) {
     throw "Port '$PortName' already exists and belongs to '$($existingPort.PortMonitor)'. Use another -PortName."
 }
 
@@ -301,6 +497,7 @@ if (-not $existingQueue) {
     }
     if (-not $added) {
         Restart-Service -Name Spooler -Force
+        $null = Wait-PrinterPort -Name $PortName -TimeoutSeconds 5
         Add-Printer -Name $QueueName -DriverName $DriverName -PortName $PortName -ErrorAction Stop | Out-Null
     }
 } else {
@@ -310,6 +507,14 @@ if (-not $existingQueue) {
 if (Enable-PrinterBidiSupport -Name $QueueName) {
     Write-Host 'Enabled bidirectional printer support; restarting spooler.'
     Restart-Service -Name Spooler -Force
+}
+
+$traySource = Resolve-TrayMonitorExe
+if ($traySource) {
+    $trayExe = Install-TrayMonitor -SourceExe $traySource -Address $PrinterIP -Number $PortNumber
+    Start-TrayMonitor -ExePath $trayExe
+} else {
+    Write-Warning "Tray monitor '$($script:TrayExeName)' not found; skipping tray monitor installation."
 }
 
 Write-Host ''
