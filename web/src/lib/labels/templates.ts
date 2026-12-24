@@ -74,14 +74,14 @@ export const LABEL_TEMPLATES: LabelTemplate[] = [
       defaultValue: 'B4CKSP4CE',
       helper: '',
       inputMode: 'text',
-      label: 'Текст наклейки',
+      label: 'Label text',
       maxLength: 200,
-      placeholder: 'Введите текст…',
+      placeholder: 'Enter text…',
       sanitize: null,
     },
     id: 'text',
     kind: 'text-tape',
-    title: 'Текст',
+    title: 'Text',
   },
   {
     designMediaWidthMm: 18,
@@ -99,9 +99,9 @@ export const LABEL_TEMPLATES: LabelTemplate[] = [
     ],
     field: {
       defaultValue: 'https://b4ck5p4ce.ru',
-      helper: 'Ссылка или текст, который будет закодирован в QR.',
+      helper: 'A link or text to be encoded in the QR code.',
       inputMode: 'text',
-      label: 'Содержимое QR-кода',
+      label: 'QR code contents',
       maxLength: 200,
       placeholder: 'https://example.com',
       sanitize: null,
@@ -113,7 +113,7 @@ export const LABEL_TEMPLATES: LabelTemplate[] = [
     orientation: 'landscape',
     paperWidthPt: 51.2,
     sourceLayout: 'qr-code',
-    title: 'QR-код',
+    title: 'QR code',
   },
   {
     designMediaWidthMm: 18,
@@ -144,9 +144,9 @@ export const LABEL_TEMPLATES: LabelTemplate[] = [
     ],
     field: {
       defaultValue: '100230',
-      helper: 'Только цифры. QR ведёт на i.bksp.in/{номер}.',
+      helper: 'Digits only. The QR code links to i.bksp.in/{number}.',
       inputMode: 'numeric',
-      label: 'Инвентарный номер',
+      label: 'Inventory number',
       maxLength: 12,
       placeholder: '100230',
       sanitize: digitsOnly,
@@ -184,9 +184,9 @@ export const LABEL_TEMPLATES: LabelTemplate[] = [
     ],
     field: {
       defaultValue: 'https://go.bksp.in/peetouch',
-      helper: 'QR-код на наклейке справки. Картинка остаётся из макета.',
+      helper: 'QR code on the help label. The image comes from the layout.',
       inputMode: 'text',
-      label: 'Ссылка в QR-коде',
+      label: 'Link in the QR code',
       maxLength: 200,
       placeholder: 'https://go.bksp.in/peetouch',
       sanitize: null,
@@ -198,14 +198,14 @@ export const LABEL_TEMPLATES: LabelTemplate[] = [
     orientation: 'landscape',
     paperWidthPt: 51.2,
     sourceLayout: 're/our layouts/help-label.lbx',
-    title: 'Справка',
+    title: 'Help',
   },
 ]
 
 export function getTemplateById (id: string): LabelTemplate {
   const template = LABEL_TEMPLATES.find((candidate) => candidate.id === id)
   if (!template) {
-    throw new Error(`Неизвестный шаблон наклейки: ${id}`)
+    throw new Error(`Unknown label template: ${id}`)
   }
   return template
 }

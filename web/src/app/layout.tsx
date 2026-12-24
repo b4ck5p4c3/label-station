@@ -10,13 +10,13 @@ import { AppQueryClientProvider } from '@/components/app-query-client-provider'
 import './globals.css'
 
 export const metadata: Metadata = {
-  description: 'Печать наклеек на Brother P-touch через LabelStation',
+  description: 'Printing labels on Brother P-touch via LabelStation',
   title: 'LabelStation',
 }
 
 export default function RootLayout ({ children }: Readonly<{ children: ReactNode }>) {
   return (
-    <html lang='ru'>
+    <html lang='en'>
       <body className='min-h-screen bg-neutral-100 text-foreground antialiased'>
         <AppQueryClientProvider>{children}</AppQueryClientProvider>
       </body>

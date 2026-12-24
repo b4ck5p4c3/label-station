@@ -45,14 +45,14 @@ export async function renderTemplateBitmap (
 function canvasToPrinterBitmap (canvas: HTMLCanvasElement, options: RasterOptions): PrinterBitmap {
   const { acrossOffsetPx, lengthPx, orientation, printableWidthPx } = options
   if (printableWidthPx <= 0 || lengthPx <= 0) {
-    throw new Error('Принтер вернул некорректную ширину печатной области')
+    throw new Error('The printer returned an invalid printable area width')
   }
 
   const paddedLengthPx = getPaddedLength(lengthPx, printableWidthPx)
   const byteLength = (paddedLengthPx * printableWidthPx) / 8
   if (byteLength > PRINT_BODY_LIMIT_BYTES) {
     throw new Error(
-      'Наклейка получилась слишком длинной: больше 64 КБ данных. Сократите текст или выберите другой макет.'
+      'The label is too long: it exceeds 64 KB of data. Shorten the text or choose a different template.'
     )
   }
 

@@ -24,31 +24,31 @@ export interface PrintResult {
 function describeHttpError (status: number): string {
   switch (status) {
     case 400: {
-      return 'Принтер отклонил данные печати. Проверьте содержимое наклейки и ширину ленты.'
+      return 'The printer rejected the print data. Check the label content and tape width.'
     }
     case 408: {
-      return 'Принтер не получил данные вовремя. Попробуйте ещё раз.'
+      return 'The printer did not receive the data in time. Please try again.'
     }
     case 413: {
-      return 'Наклейка слишком большая для отправки: превышен лимит 64 КБ.'
+      return 'The label is too large to send: it exceeds the 64 KB limit.'
     }
     case 414: {
-      return 'Слишком длинный запрос к принтеру.'
+      return 'The request to the printer is too long.'
     }
     case 415: {
-      return 'Принтер не принял формат данных печати.'
+      return 'The printer did not accept the print data format.'
     }
     case 502: {
-      return 'Ошибка передачи данных на P-touch.'
+      return 'Error sending data to P-touch.'
     }
     case 503: {
-      return 'P-touch недоступен.'
+      return 'P-touch is unavailable.'
     }
     case 504: {
-      return 'P-touch занят или не отвечает. Попробуйте ещё раз.'
+      return 'P-touch is busy or not responding. Please try again.'
     }
     default: {
-      return `Ошибка LabelStation (HTTP ${status}).`
+      return `LabelStation error (HTTP ${status}).`
     }
   }
 }
@@ -77,7 +77,7 @@ export async function fetchPrinterStatus (): Promise<PrinterStatus> {
   try {
     response = await requestStatus()
   } catch {
-    throw new Error('Не удалось связаться с LabelStation. Проверьте, что устройство доступно в сети.')
+    throw new Error('Could not connect to LabelStation. Check that the device is available on the network.')
   }
 
   if (response.response.status === 503) {
@@ -105,7 +105,7 @@ export async function sendPrintBitmap (bytes: Uint8Array): Promise<PrintResult> 
   try {
     response = await requestPrint(bytes)
   } catch {
-    throw new Error('Не удалось связаться с LabelStation. Проверьте, что устройство доступно в сети.')
+    throw new Error('Could not connect to LabelStation. Check that the device is available on the network.')
   }
 
   if (response.data?.printed) {

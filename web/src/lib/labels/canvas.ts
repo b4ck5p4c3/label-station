@@ -8,7 +8,7 @@ export function createCanvas (width: number, height: number): HTMLCanvasElement 
 export function getCanvasContext (canvas: HTMLCanvasElement): CanvasRenderingContext2D {
   const context = canvas.getContext('2d')
   if (!context) {
-    throw new Error('Canvas 2D недоступен в этом браузере')
+    throw new Error('Canvas 2D is not available in this browser')
   }
   return context
 }

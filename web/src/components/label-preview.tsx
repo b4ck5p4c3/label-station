@@ -83,7 +83,7 @@ export function LabelPreview ({ mediaWidthMm, template, value }: LabelPreviewPro
 
   const canvasClassName =
     template.kind === 'text-tape'
-      ? 'block max-w-none rounded-md border border-neutral-300 bg-white shadow-sm'
+      ? 'mx-auto block max-w-none shrink-0 rounded-md border border-neutral-300 bg-white shadow-sm'
       : 'block h-auto max-w-full rounded-md border border-neutral-300 bg-white shadow-sm'
 
   return (
@@ -117,12 +117,12 @@ function copyCanvas (source: HTMLCanvasElement, target: HTMLCanvasElement): void
   target.height = source.height
   const context = target.getContext('2d')
   if (!context) {
-    throw new Error('Canvas 2D недоступен в этом браузере')
+    throw new Error('Canvas 2D is not available in this browser')
   }
   context.clearRect(0, 0, target.width, target.height)
   context.drawImage(source, 0, 0)
 }
 
 function getRenderError (error: unknown): string {
-  return error instanceof Error ? error.message : 'Не удалось построить превью'
+  return error instanceof Error ? error.message : 'Failed to render the preview'
 }

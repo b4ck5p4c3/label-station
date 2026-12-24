@@ -1,6 +1,6 @@
 'use client'
 
-import { useMutation, useQuery } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useState } from 'react'
 
 import { fetchPrinterStatus, PRINTER_STATUS_QUERY_KEY, sendPrintBitmap } from '@/lib/api/client'
@@ -39,12 +39,7 @@ export function useLabelPrinter () {
 
   const activeTemplate: LabelTemplate = getTemplateById(activeTemplateId)
   const value = values[activeTemplate.id] ?? ''
-
-  const statusQuery = useQuery({
-    queryFn: fetchPrinterStatus,
-    queryKey: PRINTER_STATUS_QUERY_KEY,
-    refetchInterval: 5000,
-  })
+  const queryClient = useQueryClient()
 
   const printMutation = useMutation({
     mutationFn: async (variables: PrintVariables) => {
@@ -54,12 +49,21 @@ export function useLabelPrinter () {
     },
     onError: (error) => {
       setSuccessMessage(null)
-      setErrorDialog({ message: getErrorMessage(error), title: 'Ошибка печати' })
+      setErrorDialog({ message: getErrorMessage(error), title: 'Print error' })
+    },
+    onSettled: () => {
+      void queryClient.invalidateQueries({ queryKey: PRINTER_STATUS_QUERY_KEY })
     },
     onSuccess: () => {
       setArmedSignature(null)
-      setSuccessMessage('Наклейка отправлена на печать')
+      setSuccessMessage('Label sent to printer')
     },
+  })
+
+  const statusQuery = useQuery({
+    queryFn: fetchPrinterStatus,
+    queryKey: PRINTER_STATUS_QUERY_KEY,
+    refetchInterval: printMutation.isPending ? false : 5000,
   })
 
   useEffect(() => {
@@ -74,7 +78,8 @@ export function useLabelPrinter () {
     }
   }, [successMessage])
 
-  const printerStatus = statusQuery.isError ? undefined : statusQuery.data
+  const isStatusError = statusQuery.isError && !printMutation.isPending && !statusQuery.isFetching
+  const printerStatus = isStatusError ? undefined : statusQuery.data
   const isPrinterConnected = printerStatus?.connected === true && printerStatus.printableWidthPx > 0
   const previewMediaWidthMm =
     printerStatus?.connected === true && printerStatus.mediaWidthMm > 0 ? printerStatus.mediaWidthMm : 18
@@ -96,12 +101,12 @@ export function useLabelPrinter () {
   const isPrintPending = printMutation.isPending
 
   let buttonState: PrintButtonState = 'ready'
-  if (statusQuery.isPending) {
+  if (isPrintPending) {
+    buttonState = 'printing'
+  } else if (statusQuery.isPending) {
     buttonState = 'checking'
   } else if (!isPrinterConnected) {
     buttonState = 'unavailable'
-  } else if (isPrintPending) {
-    buttonState = 'printing'
   } else if (isArmed) {
     buttonState = 'confirm'
   }
@@ -174,5 +179,5 @@ function createInitialValues (): Record<string, string> {
 }
 
 function getErrorMessage (error: unknown): string {
-  return error instanceof Error && error.message.length > 0 ? error.message : 'Произошла неизвестная ошибка'
+  return error instanceof Error && error.message.length > 0 ? error.message : 'An unknown error occurred'
 }

@@ -29,7 +29,7 @@ export function preloadImage (source: string): Promise<HTMLImageElement> {
       'error',
       () => {
         imagePromises.delete(source)
-        reject(new Error(`Не удалось загрузить изображение ${source}`))
+        reject(new Error(`Failed to load image ${source}`))
       },
       { once: true }
     )

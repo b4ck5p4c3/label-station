@@ -83,35 +83,35 @@ function getButtonContent (state: PrintButtonState): ButtonContent {
     case 'checking': {
       return {
         icon: <Loader2 className='h-4 w-4 animate-spin' />,
-        label: 'Проверяем P-touch…',
+        label: 'Checking P-touch…',
         variant: 'default',
       }
     }
     case 'confirm': {
       return {
         icon: <AlertTriangle className='h-4 w-4' />,
-        label: 'Подтвердить печать на другом типе ленты',
+        label: 'Confirm print with a different tape type',
         variant: 'warning',
       }
     }
     case 'printing': {
       return {
         icon: <Loader2 className='h-4 w-4 animate-spin' />,
-        label: 'Печать…',
+        label: 'Printing…',
         variant: 'default',
       }
     }
     case 'unavailable': {
       return {
         icon: <WifiOff className='h-4 w-4' />,
-        label: 'P-touch недоступен',
+        label: 'P-touch unavailable',
         variant: 'default',
       }
     }
     default: {
       return {
         icon: <Printer className='h-4 w-4' />,
-        label: 'Печать',
+        label: 'Print',
         variant: 'default',
       }
     }

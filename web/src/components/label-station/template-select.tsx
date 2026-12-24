@@ -19,12 +19,12 @@ export function TemplateSelect ({ onValueChange, templates, value }: TemplateSel
   return (
     <SelectPrimitive.Root onValueChange={onValueChange} value={value}>
       <SelectPrimitive.Trigger
-        aria-label='Шаблон наклейки'
+        aria-label='Label template'
         className='flex h-11 w-full items-center justify-between gap-2 rounded-full border border-neutral-400 bg-white px-4 text-sm font-medium shadow-sm transition-colors hover:border-neutral-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring data-[state=open]:border-neutral-500'
       >
         <span className='flex min-w-0 items-center gap-2'>
           {selectedTemplate ? <TemplateIcon template={selectedTemplate} /> : null}
-          <SelectPrimitive.Value placeholder='Шаблон' />
+          <SelectPrimitive.Value placeholder='Template' />
         </span>
         <SelectPrimitive.Icon asChild>
           <ChevronDown className='h-4 w-4 shrink-0 text-muted-foreground' />

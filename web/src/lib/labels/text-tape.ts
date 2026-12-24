@@ -93,14 +93,16 @@ function renderTextTapeCanvas (text: string, printableWidthPx: number, sideMargi
   context.fillRect(0, 0, canvas.width, canvas.height)
   context.fillStyle = '#000000'
   context.font = `700 ${metrics.fontSize}px ${FONT_FAMILY}`
+  context.textAlign = 'center'
   context.textBaseline = 'middle'
 
   const totalHeight = metrics.lines.length * metrics.lineHeight
   const startY = metrics.sideMarginPx + (metrics.printableWidthPx - totalHeight) / 2
+  const centerX = canvas.width / 2
 
   for (const [lineIndex, line] of metrics.lines.entries()) {
     const centerY = startY + metrics.lineHeight * (lineIndex + 0.5)
-    context.fillText(line, metrics.alongPadding, centerY)
+    context.fillText(line, centerX, centerY)
   }
 
   return canvas
