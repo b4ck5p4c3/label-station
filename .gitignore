@@ -26,6 +26,5 @@ re/
 
 # Windows build outputs
 windows/driver/*.dll
-windows/tray/*.exe
 windows/app/bin/
 windows/app/obj/

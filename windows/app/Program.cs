@@ -163,6 +163,11 @@ internal static class SettingsStore
             }
         }
 
+        if (Uri.CheckHostName(value) == UriHostNameType.Unknown)
+        {
+            return false;
+        }
+
         host = value;
         return true;
     }
@@ -245,6 +250,12 @@ internal static class SettingsStore
 
     public static bool Save(Settings settings, out string error)
     {
+        Settings previous = Load(out bool hadConfig);
+        if (!SyncAutostart(settings.Autostart, out error))
+        {
+            return false;
+        }
+
         try
         {
             using RegistryKey key = Registry.CurrentUser.CreateSubKey(ConfigKey, writable: true);
@@ -255,11 +266,28 @@ internal static class SettingsStore
         }
         catch (Exception ex)
         {
+            if (hadConfig)
+            {
+                SyncAutostart(previous.Autostart, out _);
+            }
+            else
+            {
+                try
+                {
+                    using RegistryKey? runKey = Registry.CurrentUser.OpenSubKey(RunKey, writable: true);
+                    runKey?.DeleteValue(RunValue, throwOnMissingValue: false);
+                }
+                catch (Exception)
+                {
+                }
+            }
+
             error = $"Could not write the LabelStation Monitor settings: {ex.Message}";
             return false;
         }
 
-        return SyncAutostart(settings.Autostart, out error);
+        error = string.Empty;
+        return true;
     }
 
     public static bool SyncAutostart(bool enable, out string error)
@@ -305,6 +333,7 @@ internal sealed class LabelStationClient : IDisposable
         var handler = new HttpClientHandler
         {
             UseCookies = false,
+            UseProxy = false,
             AutomaticDecompression = DecompressionMethods.None,
         };
         _http = new HttpClient(handler, disposeHandler: true)
@@ -315,16 +344,16 @@ internal sealed class LabelStationClient : IDisposable
 
     public async Task<CheckResult> CheckAsync(Settings settings, CancellationToken appToken)
     {
-        string url = $"http://{settings.Host}:{settings.Port}/peetouch/status";
-        using var request = new HttpRequestMessage(HttpMethod.Get, url);
-        request.Headers.TryAddWithoutValidation("Accept", "application/json");
-        request.Headers.CacheControl = new CacheControlHeaderValue { NoCache = true };
-
         using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(appToken);
         timeoutCts.CancelAfter(TimeSpan.FromSeconds(5));
 
         try
         {
+            string url = $"http://{settings.Host}:{settings.Port}/peetouch/status";
+            using var request = new HttpRequestMessage(HttpMethod.Get, url);
+            request.Headers.TryAddWithoutValidation("Accept", "application/json");
+            request.Headers.CacheControl = new CacheControlHeaderValue { NoCache = true };
+
             using HttpResponseMessage response = await _http.SendAsync(
                 request,
                 HttpCompletionOption.ResponseHeadersRead,
@@ -375,7 +404,7 @@ internal sealed class LabelStationClient : IDisposable
         {
             return new CheckResult(StatusKind.Unreachable, "LabelStation unreachable", Describe(ex));
         }
-        catch (Exception ex) when (ex is IOException || ex is UriFormatException || ex is InvalidOperationException)
+        catch (Exception ex)
         {
             return new CheckResult(StatusKind.Unreachable, "LabelStation unreachable", Describe(ex));
         }
@@ -757,7 +786,9 @@ internal sealed class MonitorContext : ApplicationContext
     private StatusInfo _status = new StatusInfo(StatusKind.Checking, CheckingTitle, string.Empty, null);
     private long _generation;
     private Task _pollTask = Task.CompletedTask;
+    private SettingsForm? _settingsDialog;
     private bool _settingsDialogOpen;
+    private bool _exitAfterDialog;
     private bool _cleanedUp;
 
     public MonitorContext()
@@ -819,7 +850,7 @@ internal sealed class MonitorContext : ApplicationContext
             new ToolStripMenuItem("Edit settings...", null, (_, _) => OpenSettingsDialog()),
             new ToolStripMenuItem("Open Web UI", null, (_, _) => OpenWebUi()),
             new ToolStripSeparator(),
-            new ToolStripMenuItem("Exit", null, (_, _) => ExitThread()),
+            new ToolStripMenuItem("Exit", null, (_, _) => RequestExit()),
         });
         menu.Opening += (_, _) => UpdateMenuLabels();
         return menu;
@@ -839,7 +870,19 @@ internal sealed class MonitorContext : ApplicationContext
                     generation = _generation;
                 }
 
-                CheckResult result = await _client.CheckAsync(settings, token).ConfigureAwait(false);
+                CheckResult result;
+                try
+                {
+                    result = await _client.CheckAsync(settings, token).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException)
+                {
+                    break;
+                }
+                catch (Exception ex)
+                {
+                    result = new CheckResult(StatusKind.Unreachable, "LabelStation unreachable", ex.Message);
+                }
 
                 bool applied = false;
                 lock (_lock)
@@ -873,6 +916,9 @@ internal sealed class MonitorContext : ApplicationContext
             }
         }
         catch (OperationCanceledException)
+        {
+        }
+        catch (Exception)
         {
         }
     }
@@ -912,6 +958,11 @@ internal sealed class MonitorContext : ApplicationContext
 
     private void UpdateTrayState()
     {
+        if (_cleanedUp)
+        {
+            return;
+        }
+
         StatusInfo status;
         Settings settings;
         lock (_lock)
@@ -946,6 +997,11 @@ internal sealed class MonitorContext : ApplicationContext
 
     private void UpdateMenuLabels()
     {
+        if (_cleanedUp)
+        {
+            return;
+        }
+
         StatusInfo status;
         Settings settings;
         lock (_lock)
@@ -976,6 +1032,11 @@ internal sealed class MonitorContext : ApplicationContext
 
     private void StartManualCheck()
     {
+        if (_cleanedUp)
+        {
+            return;
+        }
+
         lock (_lock)
         {
             _status = new StatusInfo(StatusKind.Checking, CheckingTitle, string.Empty, null);
@@ -988,6 +1049,11 @@ internal sealed class MonitorContext : ApplicationContext
 
     private void ApplyNewSettings(Settings settings)
     {
+        if (_cleanedUp)
+        {
+            return;
+        }
+
         lock (_lock)
         {
             _settings = settings.Clone();
@@ -1001,7 +1067,7 @@ internal sealed class MonitorContext : ApplicationContext
 
     private void OpenSettingsDialog()
     {
-        if (_settingsDialogOpen)
+        if (_settingsDialogOpen || _cleanedUp)
         {
             return;
         }
@@ -1017,6 +1083,7 @@ internal sealed class MonitorContext : ApplicationContext
 
             using var dialogIcon = (Icon)_icons[IconState.Ok].Clone();
             using var dialog = new SettingsForm(current, dialogIcon);
+            _settingsDialog = dialog;
             if (dialog.ShowDialog() == DialogResult.OK && dialog.Result != null)
             {
                 ApplyNewSettings(dialog.Result);
@@ -1024,12 +1091,53 @@ internal sealed class MonitorContext : ApplicationContext
         }
         finally
         {
+            _settingsDialog = null;
             _settingsDialogOpen = false;
+        }
+
+        if (_exitAfterDialog)
+        {
+            _exitAfterDialog = false;
+            ExitThread();
+        }
+    }
+
+    private void RequestExit()
+    {
+        if (_cleanedUp)
+        {
+            return;
+        }
+
+        if (_settingsDialogOpen && _settingsDialog != null)
+        {
+            _exitAfterDialog = true;
+            _settingsDialog.DialogResult = DialogResult.Cancel;
+            _settingsDialog.Close();
+            return;
+        }
+
+        try
+        {
+            _invoker.BeginInvoke((Action)ExitThread);
+        }
+        catch (ObjectDisposedException)
+        {
+            ExitThread();
+        }
+        catch (InvalidOperationException)
+        {
+            ExitThread();
         }
     }
 
     private void OpenWebUi()
     {
+        if (_cleanedUp)
+        {
+            return;
+        }
+
         Settings settings;
         lock (_lock)
         {
@@ -1069,7 +1177,7 @@ internal sealed class MonitorContext : ApplicationContext
         SignalWake();
         try
         {
-            _pollTask.Wait(TimeSpan.FromSeconds(2));
+            _pollTask.Wait(TimeSpan.FromSeconds(6));
         }
         catch (AggregateException)
         {

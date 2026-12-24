@@ -15,7 +15,8 @@ dotnet build windows/app -c Release
 Building the port monitor requires MinGW-w64 in `PATH` (install `mingw64-gcc`
 on Fedora). Set `MINGW_CC=/path/to/x86_64-w64-mingw32-gcc` to use another
 compiler. Building the monitor application targets .NET Framework 4.8 and
-requires the .NET SDK; the reference assemblies are restored from NuGet.
+requires the .NET SDK 6 or newer; the reference assemblies are restored from
+NuGet.
 
 ## Install
 
