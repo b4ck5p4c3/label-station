@@ -55,7 +55,7 @@ static const sos_segment_t sos_pattern[] = {
 
 // ------------------------------------------- Led Task --------------------------------------------
 
-#define LED_DIM_PCT 50
+#define LED_DIM_PCT 25
 
 static uint8_t led_dim(uint8_t value)
 {
